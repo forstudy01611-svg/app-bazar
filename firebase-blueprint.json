@@ -1,0 +1,232 @@
+{
+  "entities": {
+    "Category": {
+      "title": "Category",
+      "description": "A software directory category such as Browsers, Messaging, or Developer Tools.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "iconKey": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "order": { "type": "number" }
+      },
+      "required": ["id", "slug", "name", "description", "iconKey", "order"]
+    },
+    "Software": {
+      "title": "Software",
+      "description": "A free or open-source software listing in the App Bazar catalog.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "architecture": { "type": "string", "enum": ["32/64-bit", "64-bit", "32-bit", "Universal", "ARM64", "Cross-Platform"] },
+        "size": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "platforms": { "type": "array" },
+        "isNew": { "type": "boolean" },
+        "shortDescription": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 4000 },
+        "systemRequirements": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "officialUrl": { "type": "string", "minLength": 8, "maxLength": 500, "pattern": "^https://.*" },
+        "directDownloadUrl": { "type": "string", "minLength": 0, "maxLength": 800 },
+        "iconUrl": { "type": "string", "minLength": 0, "maxLength": 40000 },
+        "developer": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "license": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "tags": { "type": "array" },
+        "downloadCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "name",
+        "categoryId",
+        "version",
+        "architecture",
+        "size",
+        "platforms",
+        "isNew",
+        "shortDescription",
+        "description",
+        "systemRequirements",
+        "officialUrl",
+        "iconUrl",
+        "developer",
+        "license",
+        "tags",
+        "downloadCount",
+        "createdAt"
+      ]
+    },
+    "ContentEntry": {
+      "title": "ContentEntry",
+      "description": "Editable editorial entries for e-books, courses, blog posts, and about content.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["ebook", "course", "blog", "about"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "summary": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "body": { "type": "string", "minLength": 0, "maxLength": 15000 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "publishedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "coverUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "metaLabel": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "externalUrl": { "type": "string", "minLength": 0, "maxLength": 500 }
+      },
+      "required": ["id", "type", "title", "summary", "body", "author", "publishedAt"]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Public website branding, hero text, footer copy, social links, and chatbot welcome text.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "logoUrl": { "type": "string", "minLength": 0, "maxLength": 40000 },
+        "heroTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "heroSubtitle": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "heroBannerUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "footerAbout": { "type": "string", "minLength": 0, "maxLength": 4000 },
+        "advertiseText": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "copyrightText": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "socialLinks": { "type": "object" },
+        "chatbotWelcome": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "chatbotEnabled": { "type": "boolean" }
+      },
+      "required": ["brandName", "logoUrl", "heroTitle", "heroSubtitle", "heroBannerUrl", "footerAbout", "advertiseText", "copyrightText", "socialLinks", "chatbotWelcome", "chatbotEnabled"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile, role, block state, and saved favourites.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["customer", "admin"] },
+        "blocked": { "type": "boolean" },
+        "favourites": { "type": "array" },
+        "authProvider": { "type": "string", "enum": ["google", "password"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "role", "blocked", "favourites", "authProvider", "createdAt"]
+    },
+    "DownloadRecord": {
+      "title": "DownloadRecord",
+      "description": "Per-user download log entry stored under users/{uid}/downloads.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "softwareId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "softwareName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "platform": { "type": "string", "enum": ["Windows", "Android", "Mac", "Linux", "Cross-Platform"] },
+        "downloadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "softwareId", "softwareName", "platform", "downloadedAt"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Visitor contact form message delivered to the admin inbox.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 150 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["unread", "read", "replied"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "subject", "message", "status", "createdAt"]
+    },
+    "SoftwareRequest": {
+      "title": "SoftwareRequest",
+      "description": "Authenticated customer request proposing a free software listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "softwareName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "platform": { "type": "string", "enum": ["Windows", "Android", "Mac", "Linux", "Cross-Platform"] },
+        "officialUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "reason": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "softwareName", "platform", "officialUrl", "reason", "status", "createdAt"]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Instant notification for admins when a chatbot visitor looks for an unavailable software.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "userQuery": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "platform": { "type": "string", "enum": ["Windows", "Android", "Mac", "Linux", "Cross-Platform"] },
+        "status": { "type": "string", "enum": ["unread", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "appName", "userQuery", "platform", "status", "createdAt"]
+    },
+    "FeedbackComment": {
+      "title": "FeedbackComment",
+      "description": "Public feedback comment displayed in the comment thread without private PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Public directory categories readable by everyone and managed by admins."
+    },
+    "/software/{softwareId}": {
+      "schema": { "$ref": "#/entities/Software" },
+      "description": "Public free/open-source software directory with controlled downloadCount increment."
+    },
+    "/content/{entryId}": {
+      "schema": { "$ref": "#/entities/ContentEntry" },
+      "description": "Public editable pages and posts (e-books, courses, blog, about)."
+    },
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Public site configuration managed by admins."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, favourites, and role protection (no self-promotion)."
+    },
+    "/users/{uid}/downloads/{downloadId}": {
+      "schema": { "$ref": "#/entities/DownloadRecord" },
+      "description": "Private download history subcollection belonging to a specific user."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Contact form messages (write-only for visitors, read/manage for admins)."
+    },
+    "/softwareRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/SoftwareRequest" },
+      "description": "Customer software requests (scoped read for author, full management for admins)."
+    },
+    "/adminNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Chatbot missing-app notifications for administrators."
+    },
+    "/feedbacks/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackComment" },
+      "description": "Public feedback comments displayed on the Feedback page (no PII)."
+    }
+  }
+}

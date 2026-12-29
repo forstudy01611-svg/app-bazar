@@ -1,0 +1,6 @@
+{
+  "name": "App Bazar",
+  "description": "Discover free and open-source software across Windows, Android, Mac, and Linux with instant search, official developer links, and a multilingual assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

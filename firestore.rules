@@ -1,0 +1,387 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidHttpsUrl(url, maxLen) {
+      return url is string && url.size() <= maxLen && (url == '' || url.matches('^https://.*'));
+    }
+
+    function isValidUrlOrAsset(val, maxLen) {
+      return val is string && val.size() <= maxLen && (
+        val == '' ||
+        val.matches('^https://.*') ||
+        val.matches('^/assets/.*') ||
+        val.matches('^data:image/.*')
+      );
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'sohailhossain197800@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.blocked != true
+        )
+      );
+    }
+
+    function isNotBlocked() {
+      return isVerifiedUser() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.blocked != true
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'slug', 'name', 'description', 'iconKey', 'order']) &&
+        data.keys().hasOnly(['id', 'slug', 'name', 'description', 'iconKey', 'order']) &&
+        isValidId(data.id) &&
+        isValidStr(data.slug, 1, 80) &&
+        data.slug.matches('^[a-z0-9\\-]+$') &&
+        isValidStr(data.name, 1, 80) &&
+        isValidStr(data.description, 0, 400) &&
+        isValidStr(data.iconKey, 1, 40) &&
+        data.order is number;
+    }
+
+    function isValidSoftware(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'categoryId', 'version', 'architecture', 'size',
+          'platforms', 'isNew', 'shortDescription', 'description',
+          'systemRequirements', 'officialUrl', 'iconUrl', 'developer',
+          'license', 'tags', 'downloadCount', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'categoryId', 'version', 'architecture', 'size',
+          'platforms', 'isNew', 'shortDescription', 'description',
+          'systemRequirements', 'officialUrl', 'directDownloadUrl', 'iconUrl',
+          'developer', 'license', 'tags', 'downloadCount', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidStr(data.name, 1, 120) &&
+        isValidId(data.categoryId) &&
+        isValidStr(data.version, 1, 60) &&
+        data.architecture in ['32/64-bit', '64-bit', '32-bit', 'Universal', 'ARM64', 'Cross-Platform'] &&
+        isValidStr(data.size, 1, 60) &&
+        data.platforms is list && data.platforms.size() >= 1 && data.platforms.size() <= 5 &&
+        data.platforms[0] is string &&
+        data.isNew is bool &&
+        isValidStr(data.shortDescription, 1, 240) &&
+        isValidStr(data.description, 0, 4000) &&
+        isValidStr(data.systemRequirements, 0, 600) &&
+        data.officialUrl is string && data.officialUrl.size() >= 8 && data.officialUrl.size() <= 500 &&
+        data.officialUrl.matches('^https://.*') &&
+        (!('directDownloadUrl' in data) || isValidHttpsUrl(data.directDownloadUrl, 800)) &&
+        isValidUrlOrAsset(data.iconUrl, 40000) &&
+        isValidStr(data.developer, 1, 120) &&
+        isValidStr(data.license, 1, 80) &&
+        data.tags is list && data.tags.size() <= 30 &&
+        (data.tags.size() == 0 || data.tags[0] is string) &&
+        data.downloadCount is number && data.downloadCount >= 0 &&
+        isValidStr(data.createdAt, 1, 64);
+    }
+
+    function isValidContent(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'summary', 'body', 'author', 'publishedAt']) &&
+        data.keys().hasOnly(['id', 'type', 'title', 'summary', 'body', 'author', 'publishedAt', 'coverUrl', 'metaLabel', 'externalUrl']) &&
+        isValidId(data.id) &&
+        data.type in ['ebook', 'course', 'blog', 'about'] &&
+        isValidStr(data.title, 1, 160) &&
+        isValidStr(data.summary, 0, 500) &&
+        isValidStr(data.body, 0, 15000) &&
+        isValidStr(data.author, 1, 120) &&
+        isValidStr(data.publishedAt, 1, 64) &&
+        (!('coverUrl' in data) || isValidUrlOrAsset(data.coverUrl, 500)) &&
+        (!('metaLabel' in data) || isValidStr(data.metaLabel, 0, 120)) &&
+        (!('externalUrl' in data) || isValidHttpsUrl(data.externalUrl, 500));
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['brandName', 'logoUrl', 'heroTitle', 'heroSubtitle', 'heroBannerUrl', 'footerAbout', 'advertiseText', 'copyrightText', 'socialLinks', 'chatbotWelcome', 'chatbotEnabled']) &&
+        data.keys().hasOnly(['brandName', 'logoUrl', 'heroTitle', 'heroSubtitle', 'heroBannerUrl', 'footerAbout', 'advertiseText', 'copyrightText', 'socialLinks', 'chatbotWelcome', 'chatbotEnabled']) &&
+        isValidStr(data.brandName, 1, 80) &&
+        isValidUrlOrAsset(data.logoUrl, 40000) &&
+        isValidStr(data.heroTitle, 1, 160) &&
+        isValidStr(data.heroSubtitle, 0, 300) &&
+        isValidUrlOrAsset(data.heroBannerUrl, 500) &&
+        isValidStr(data.footerAbout, 0, 4000) &&
+        isValidStr(data.advertiseText, 0, 2000) &&
+        isValidStr(data.copyrightText, 0, 240) &&
+        data.socialLinks is map &&
+        isValidStr(data.chatbotWelcome, 1, 240) &&
+        data.chatbotEnabled is bool;
+    }
+
+    function isValidUser(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'role', 'blocked', 'favourites', 'authProvider', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'role', 'blocked', 'favourites', 'authProvider', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
+        isValidStr(data.email, 3, 160) &&
+        isValidStr(data.name, 1, 100) &&
+        data.role in ['customer', 'admin'] &&
+        data.blocked is bool &&
+        data.favourites is list && data.favourites.size() <= 200 &&
+        (data.favourites.size() == 0 || data.favourites[0] is string) &&
+        data.authProvider in ['google', 'password'] &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidDownloadRecord(data, uid) {
+      return data.keys().hasAll(['id', 'userId', 'softwareId', 'softwareName', 'platform', 'downloadedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'softwareId', 'softwareName', 'platform', 'downloadedAt']) &&
+        isValidId(data.id) &&
+        data.userId is string && data.userId == uid && data.userId.size() <= 128 &&
+        isValidId(data.softwareId) &&
+        isValidStr(data.softwareName, 1, 120) &&
+        data.platform in ['Windows', 'Android', 'Mac', 'Linux', 'Cross-Platform'] &&
+        data.downloadedAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'subject', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'email', 'subject', 'message', 'status', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidStr(data.name, 1, 100) &&
+        isValidStr(data.email, 3, 150) &&
+        isValidStr(data.subject, 1, 160) &&
+        isValidStr(data.message, 2, 2000) &&
+        data.status in ['unread', 'read', 'replied'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminNotification(data) {
+      return data.keys().hasAll(['id', 'appName', 'userQuery', 'platform', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'appName', 'userQuery', 'platform', 'status', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidStr(data.appName, 1, 140) &&
+        isValidStr(data.userQuery, 1, 500) &&
+        data.platform in ['Windows', 'Android', 'Mac', 'Linux', 'Cross-Platform'] &&
+        data.status in ['unread', 'resolved'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['id', 'name', 'message', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'message', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidStr(data.name, 1, 100) &&
+        isValidStr(data.message, 2, 2000) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSoftwareRequest(data) {
+      return data.keys().hasAll(['id', 'userId', 'userName', 'softwareName', 'platform', 'officialUrl', 'reason', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'userName', 'softwareName', 'platform', 'officialUrl', 'reason', 'status', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        isValidStr(data.userName, 1, 100) &&
+        isValidStr(data.softwareName, 2, 120) &&
+        data.platform in ['Windows', 'Android', 'Mac', 'Linux', 'Cross-Platform'] &&
+        isValidHttpsUrl(data.officialUrl, 500) &&
+        isValidStr(data.reason, 0, 1000) &&
+        data.status in ['pending', 'approved', 'declined'] &&
+        data.createdAt is timestamp;
+    }
+
+    // Startup connection test document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Public catalog: categories
+    match /categories/{categoryId} {
+      allow list: if true;
+      allow get: if isValidId(categoryId);
+      allow create: if isAdmin() && isValidId(categoryId) && isValidCategory(incoming()) && incoming().id == categoryId;
+      allow update: if isAdmin() && isValidId(categoryId) && isValidCategory(incoming()) && incoming().id == existing().id;
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Public catalog: software
+    match /software/{softwareId} {
+      allow list: if true;
+      allow get: if isValidId(softwareId);
+      allow create: if isAdmin() && isValidId(softwareId) && isValidSoftware(incoming()) && incoming().id == softwareId;
+      allow update: if isValidId(softwareId) && isValidSoftware(incoming()) && (
+        (isAdmin() && incoming().id == existing().id && incoming().createdAt == existing().createdAt) ||
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount']) &&
+          incoming().downloadCount == existing().downloadCount + 1
+        )
+      );
+      allow delete: if isAdmin() && isValidId(softwareId);
+    }
+
+    // Public editable content: e-books, courses, blog posts, about page
+    match /content/{entryId} {
+      allow list: if true;
+      allow get: if isValidId(entryId);
+      allow create: if isAdmin() && isValidId(entryId) && isValidContent(incoming()) && incoming().id == entryId;
+      allow update: if isAdmin() && isValidId(entryId) && isValidContent(incoming()) && incoming().id == existing().id;
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    // Public website settings
+    match /settings/{docId} {
+      allow list: if true;
+      allow get: if isValidId(docId);
+      allow create, update: if isAdmin() && isValidId(docId) && isValidSettings(incoming());
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // Users collection: strict PII isolation & anti-privilege-escalation
+    match /users/{uid} {
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidUser(incoming(), uid) &&
+        (incoming().role == 'customer' || isAdmin()) &&
+        incoming().blocked == false &&
+        incoming().createdAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidUser(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            existing().blocked == false &&
+            incoming().role == existing().role &&
+            incoming().blocked == existing().blocked &&
+            incoming().email == existing().email &&
+            incoming().authProvider == existing().authProvider &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['favourites', 'updatedAt'])
+            ) &&
+            incoming().updatedAt == request.time
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+
+      // Customer download history subcollection (Master Gate checks parent users/{uid})
+      match /downloads/{downloadId} {
+        allow list: if isOwner(uid) || isAdmin();
+        allow get: if isValidId(downloadId) && (isOwner(uid) || isAdmin());
+        allow create: if isVerifiedUser() &&
+          isValidId(downloadId) &&
+          isOwner(uid) &&
+          isNotBlocked() &&
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          isValidDownloadRecord(incoming(), uid) &&
+          incoming().id == downloadId &&
+          incoming().downloadedAt == request.time;
+        allow delete: if isValidId(downloadId) && (isOwner(uid) || isAdmin());
+      }
+    }
+
+    // Contact messages: write-only public intake, admin-only reads & updates
+    match /messages/{messageId} {
+      allow create: if isValidId(messageId) &&
+        isValidContactMessage(incoming()) &&
+        incoming().id == messageId &&
+        incoming().status == 'unread' &&
+        incoming().createdAt == request.time;
+      allow list: if isAdmin();
+      allow get: if isAdmin() && isValidId(messageId);
+      allow update: if isAdmin() &&
+        isValidId(messageId) &&
+        isValidContactMessage(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    // Software requests: signed-in unblocked users create & read their own; admins manage all
+    match /softwareRequests/{requestId} {
+      allow create: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isNotBlocked() &&
+        isValidSoftwareRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time;
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(requestId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow update: if isAdmin() &&
+        isValidId(requestId) &&
+        isValidSoftwareRequest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    // Chatbot missing-app alerts: public create (unread), admin read/manage
+    match /adminNotifications/{notificationId} {
+      allow create: if isValidId(notificationId) &&
+        isValidAdminNotification(incoming()) &&
+        incoming().id == notificationId &&
+        incoming().status == 'unread' &&
+        incoming().createdAt == request.time;
+      allow list: if isAdmin();
+      allow get: if isAdmin() && isValidId(notificationId);
+      allow update: if isAdmin() &&
+        isValidId(notificationId) &&
+        isValidAdminNotification(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+
+    // Public feedback comment thread (no PII)
+    match /feedbacks/{feedbackId} {
+      allow list: if true;
+      allow get: if isValidId(feedbackId);
+      allow create: if isValidId(feedbackId) &&
+        isValidFeedback(incoming()) &&
+        incoming().id == feedbackId &&
+        incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(feedbackId);
+    }
+  }
+}
