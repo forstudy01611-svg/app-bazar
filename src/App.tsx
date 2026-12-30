@@ -15,10 +15,18 @@ import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { HomePage } from './components/HomePage';
 import { SetupGuideView } from './components/SetupGuideView';
-import { generateId, isSafeUrl } from './lib/crypto';
+import {
+  detectVisitorDevice,
+  generateId,
+  getAvailableDownloadPlatforms,
+  getDownloadUrlForPlatform,
+  isSafeUrl,
+  isStoreLandingPageUrl,
+} from './lib/crypto';
 import {
   auth,
   clearUserDownloadsInFirestore,
+  deleteCurrentFirebaseUser,
   deleteMessageInFirestore,
   incrementDownloadCountInFirestore,
   loadAdminCollectionsFromFirestore,
@@ -112,9 +120,26 @@ export default function App() {
       setData(loaded);
 
       try {
-        const [publicCatalog, publicFeedbacks, contactRes, alertsRes] = await Promise.all([
-          loadPublicCatalogFromFirestore().catch(() => null),
-          loadPublicFeedbacksFromFirestore().catch(() => [] as ContactMessage[]),
+        const [
+          categoriesRes,
+          softwareRes,
+          contentRes,
+          settingsRes,
+          contactRes,
+          alertsRes,
+        ] = await Promise.all([
+          fetch('/api/categories')
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+          fetch('/api/software')
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+          fetch('/api/content')
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+          fetch('/api/settings')
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
           fetch('/api/contact')
             .then((r) => (r.ok ? (r.json() as Promise<{ messages?: ContactMessage[] }>) : null))
             .catch(() => null),
@@ -124,15 +149,29 @@ export default function App() {
         ]);
         if (!active) return;
 
+        // If Supabase tables exist but catalog is empty, auto-seed once quietly
+        if (
+          categoriesRes?.source === 'seed' &&
+          softwareRes?.source === 'seed'
+        ) {
+          void fetch('/api/supabase/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              categories: loaded.categories,
+              software: loaded.software,
+              content: loaded.content,
+              settings: loaded.settings,
+            }),
+          }).catch(() => {});
+        }
+
         const apiMessages = Array.isArray(contactRes?.messages) ? contactRes.messages : [];
         const apiAlerts = Array.isArray(alertsRes?.alerts) ? alertsRes.alerts : [];
         setData((prev) => {
           if (!prev) return prev;
           const byId = new Map<string, ContactMessage>();
           for (const m of prev.messages) byId.set(m.id, m);
-          for (const m of publicFeedbacks) {
-            if (!byId.has(m.id)) byId.set(m.id, m);
-          }
           for (const m of apiMessages) {
             const existing = byId.get(m.id);
             byId.set(m.id, {
@@ -161,18 +200,21 @@ export default function App() {
           const next: AppDataState = {
             ...prev,
             categories:
-              publicCatalog && publicCatalog.categories.length > 0
-                ? publicCatalog.categories
+              categoriesRes?.source === 'supabase' && Array.isArray(categoriesRes.categories) && categoriesRes.categories.length > 0
+                ? categoriesRes.categories
                 : prev.categories,
             software:
-              publicCatalog && publicCatalog.software.length > 0
-                ? publicCatalog.software
+              softwareRes?.source === 'supabase' && Array.isArray(softwareRes.software) && softwareRes.software.length > 0
+                ? softwareRes.software
                 : prev.software,
             content:
-              publicCatalog && publicCatalog.content.length > 0
-                ? publicCatalog.content
+              contentRes?.source === 'supabase' && Array.isArray(contentRes.content) && contentRes.content.length > 0
+                ? contentRes.content
                 : prev.content,
-            settings: (publicCatalog && publicCatalog.settings) || prev.settings,
+            settings:
+              settingsRes?.source === 'supabase' && settingsRes.settings
+                ? settingsRes.settings
+                : prev.settings,
             messages: mergedMessages,
             userNotifications: mergedUserNotifs,
           };
@@ -180,7 +222,7 @@ export default function App() {
           return next;
         });
       } catch {
-        // Keep bundled catalog if Firestore is empty or offline
+        // Keep bundled catalog if Supabase tables are not initialized yet or offline
       }
 
       unsubscribeAuth = onAuthStateChanged(auth, async (fbUser) => {
@@ -193,16 +235,78 @@ export default function App() {
             return;
           }
 
+          let remoteFavs = syncedUser.favourites;
+          let remoteBlocked = false;
+          try {
+            const syncRes = await fetch('/api/users/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id: syncedUser.id,
+                name: syncedUser.name,
+                email: syncedUser.email,
+                loginId: syncedUser.loginId,
+                role: syncedUser.role,
+                favourites: syncedUser.favourites,
+              }),
+            });
+            if (syncRes.ok) {
+              const syncData = (await syncRes.json()) as {
+                persistedToSupabase?: boolean;
+                user?: { favourites?: string[]; blocked?: boolean };
+              };
+              if (syncData.persistedToSupabase && syncData.user) {
+                if (syncData.user.blocked) remoteBlocked = true;
+                if (Array.isArray(syncData.user.favourites)) {
+                  remoteFavs = syncData.user.favourites;
+                }
+              }
+            }
+          } catch {
+            // ignore network errors
+          }
+
+          if (!active) return;
+          if (remoteBlocked) {
+            await signOutFirebase();
+            return;
+          }
+
+          let isBlockedLocally = false;
           setData((prev) => {
             if (!prev) return prev;
-            const exists = prev.users.some((u) => u.id === syncedUser.id);
-            const nextUsers = exists
-              ? prev.users.map((u) => (u.id === syncedUser.id ? { ...u, ...syncedUser } : u))
-              : [...prev.users, syncedUser];
+            const existing = prev.users.find((u) => u.id === syncedUser.id);
+            if (existing?.blocked) {
+              isBlockedLocally = true;
+              return prev;
+            }
+            const nextUsers = existing
+              ? prev.users.map((u) =>
+                  u.id === syncedUser.id
+                    ? {
+                        ...u,
+                        ...syncedUser,
+                        name: u.name || syncedUser.name,
+                        favourites:
+                          remoteFavs && remoteFavs.length > 0
+                            ? remoteFavs
+                            : u.favourites && u.favourites.length > 0
+                              ? u.favourites
+                              : syncedUser.favourites,
+                        blocked: u.blocked,
+                        role: u.role,
+                      }
+                    : u
+                )
+              : [...prev.users, { ...syncedUser, favourites: remoteFavs }];
             const next = { ...prev, users: nextUsers };
             saveAppState(next);
             return next;
           });
+          if (isBlockedLocally) {
+            await signOutFirebase();
+            return;
+          }
           setSessionUserId(syncedUser.id);
           saveSessionUserId(syncedUser.id);
 
@@ -263,13 +367,14 @@ export default function App() {
               saveAppState(next);
               return next;
             });
-          } else {
+          } else if (personal.downloads.length > 0 || personal.requests.length > 0) {
             setData((prev) => {
               if (!prev) return prev;
               const next: AppDataState = {
                 ...prev,
-                downloads: personal.downloads,
-                requests: personal.requests,
+                downloads:
+                  personal.downloads.length > 0 ? personal.downloads : prev.downloads,
+                requests: personal.requests.length > 0 ? personal.requests : prev.requests,
               };
               saveAppState(next);
               return next;
@@ -289,7 +394,7 @@ export default function App() {
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 2400);
+    setTimeout(() => setToast(null), 3600);
   };
 
   const updateState = (updater: (prev: AppDataState) => AppDataState) => {
@@ -311,7 +416,7 @@ export default function App() {
       ? data.users.find((u) => u.id === sessionUserId && !u.blocked) || null
       : null;
 
-  // Sync notifications, feedback, and sub-admin activity logs from Supabase backend when admin session is active
+  // Sync notifications, feedback, requests, users, and sub-admin activity logs from Supabase backend when admin session is active
   useEffect(() => {
     if (currentUser?.role !== 'admin') return;
     let active = true;
@@ -323,17 +428,33 @@ export default function App() {
       fetch('/api/contact')
         .then((r) => (r.ok ? (r.json() as Promise<{ messages?: ContactMessage[] }>) : null))
         .catch(() => null),
+      fetch('/api/requests')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch('/api/users')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
       isPrimary
         ? fetch('/api/subadmin-logs')
             .then((r) => (r.ok ? (r.json() as Promise<{ logs?: SubAdminActivityLog[] }>) : null))
             .catch(() => null)
         : Promise.resolve(null),
-    ]).then(([notifJson, msgJson, logJson]) => {
+    ]).then(([notifJson, msgJson, reqJson, usersJson, logJson]) => {
       if (!active) return;
       const fetchedNotifs = Array.isArray(notifJson?.notifications) ? notifJson.notifications : [];
       const fetchedMsgs = Array.isArray(msgJson?.messages) ? msgJson.messages : [];
+      const fetchedReqs = Array.isArray(reqJson?.requests) ? reqJson.requests : [];
+      const fetchedUsers = Array.isArray(usersJson?.users) ? usersJson.users : [];
       const fetchedLogs = Array.isArray(logJson?.logs) ? logJson.logs : [];
-      if (fetchedNotifs.length === 0 && fetchedMsgs.length === 0 && fetchedLogs.length === 0) return;
+      if (
+        fetchedNotifs.length === 0 &&
+        fetchedMsgs.length === 0 &&
+        fetchedReqs.length === 0 &&
+        fetchedUsers.length === 0 &&
+        fetchedLogs.length === 0
+      ) {
+        return;
+      }
 
       setData((prev) => {
         if (!prev) return prev;
@@ -355,12 +476,45 @@ export default function App() {
           });
         }
 
+        const rMap = new Map<string, AppDataState['requests'][number]>();
+        for (const r of prev.requests) rMap.set(r.id, r);
+        for (const r of fetchedReqs) rMap.set(r.id, r);
+
+        const uMap = new Map<string, UserAccount>();
+        for (const u of prev.users) uMap.set(u.id, u);
+        for (const ru of fetchedUsers) {
+          const existing = uMap.get(ru.id);
+          uMap.set(
+            ru.id,
+            existing
+              ? {
+                  ...existing,
+                  name: ru.name || existing.name,
+                  email: ru.email || existing.email,
+                  blocked: Boolean(ru.blocked),
+                  favourites:
+                    Array.isArray(ru.favourites) && ru.favourites.length > 0
+                      ? ru.favourites
+                      : existing.favourites,
+                }
+              : {
+                  ...ru,
+                  passwordHash: '',
+                  passwordSalt: '',
+                }
+          );
+        }
+
         const lMap = new Map<string, SubAdminActivityLog>();
         for (const l of prev.subAdminLogs || []) lMap.set(l.id, l);
         for (const l of fetchedLogs) lMap.set(l.id, l);
 
         const next: AppDataState = {
           ...prev,
+          users: Array.from(uMap.values()),
+          requests: Array.from(rMap.values()).sort((a, b) =>
+            b.createdAt.localeCompare(a.createdAt)
+          ),
           notifications: Array.from(nMap.values()).sort((a, b) =>
             b.createdAt.localeCompare(a.createdAt)
           ),
@@ -402,19 +556,100 @@ export default function App() {
           : u
       ),
     }));
+    void fetch(`/api/users/${encodeURIComponent(currentUser.id)}/favourites`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ favourites: nextFavs }),
+    }).catch(() => {});
     if (auth.currentUser && auth.currentUser.uid === currentUser.id) {
       void updateUserFavouritesInFirestore(currentUser.id, nextFavs);
     }
     showToast(already ? 'Removed from favourites.' : 'Saved to favourites.');
   };
 
-  const handleDownloadClick = (item: SoftwareItem) => {
+  const handleDownloadClick = (item: SoftwareItem, targetPlatform?: Platform) => {
+    const visitorDevice = detectVisitorDevice();
+    const availablePlatforms = getAvailableDownloadPlatforms(item);
+
+    let chosenPlatform: Platform | undefined = targetPlatform;
+    let resolvedUrl = '';
+
+    // Strict rule: Android users can ONLY download Android versions
+    if (visitorDevice === 'Android') {
+      if (targetPlatform && targetPlatform !== 'Android') {
+        showToast(
+          lang === 'bn'
+            ? 'Android ডিভাইস থেকে শুধুমাত্র Android ভার্সনই ডাউনলোড করা যাবে।'
+            : 'Android users can only download the Android version.'
+        );
+        return;
+      }
+      const androidSupported = item.platforms.includes('Android');
+      const androidUrl = androidSupported ? getDownloadUrlForPlatform(item, 'Android') : '';
+      if (!androidSupported || !androidUrl || !isSafeUrl(androidUrl)) {
+        showToast(
+          lang === 'bn'
+            ? `দুঃখিত, ${item.name}-এর Android ভার্সন নেই। Android ডিভাইস থেকে Android ভার্সন ছাড়া ডাউনলোড করা যাবে না।`
+            : `Sorry, ${item.name} has no Android version. Android users cannot download non-Android versions.`
+        );
+        return;
+      }
+      chosenPlatform = 'Android';
+      resolvedUrl = androidUrl;
+    } else if (targetPlatform) {
+      resolvedUrl = getDownloadUrlForPlatform(item, targetPlatform);
+      if (!resolvedUrl || !isSafeUrl(resolvedUrl)) {
+        showToast(
+          lang === 'bn'
+            ? `দুঃখিত, ${item.name} এই ডিভাইসের (${targetPlatform}) জন্য নেই।`
+            : `Sorry, ${item.name} is not available for ${targetPlatform}.`
+        );
+        return;
+      }
+    } else if (visitorDevice !== 'Unknown') {
+      const deviceSupported = item.platforms.includes(visitorDevice as Platform);
+      const deviceUrl = deviceSupported ? getDownloadUrlForPlatform(item, visitorDevice) : '';
+      if (!deviceSupported || !deviceUrl || !isSafeUrl(deviceUrl)) {
+        const availList = availablePlatforms.length > 0 ? availablePlatforms : item.platforms;
+        showToast(
+          lang === 'bn'
+            ? availList.length > 0
+              ? `দুঃখিত, ${item.name} আপনার এই ডিভাইসের (${visitorDevice}) জন্য নেই। এটি ${availList.join(', ')}-এর জন্য আছে।`
+              : `দুঃখিত, ${item.name} এই ডিভাইসের (${visitorDevice}) জন্য নেই।`
+            : availList.length > 0
+            ? `Sorry, ${item.name} is not available for your device (${visitorDevice}). Available for: ${availList.join(', ')}.`
+            : `Sorry, ${item.name} is not available for your device (${visitorDevice}).`
+        );
+        return;
+      }
+      chosenPlatform = visitorDevice as Platform;
+      resolvedUrl = deviceUrl;
+    } else {
+      for (const plat of item.platforms) {
+        const candidate = getDownloadUrlForPlatform(item, plat);
+        if (candidate && isSafeUrl(candidate)) {
+          chosenPlatform = plat;
+          resolvedUrl = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!resolvedUrl || !isSafeUrl(resolvedUrl)) {
+      showToast(
+        lang === 'bn'
+          ? `${item.name}-এর ডাইরেক্ট ডাউনলোড লিংক এখনো যুক্ত করা হয়নি।`
+          : `No direct installer URL is configured for ${item.name} yet.`
+      );
+      return;
+    }
+
     const dlRecord = {
       id: generateId('dl'),
       userId: currentUser ? currentUser.id : 'visitor',
       softwareId: item.id,
       softwareName: item.name,
-      platform: item.platforms[0] || 'Cross-Platform',
+      platform: chosenPlatform || item.platforms[0] || 'Cross-Platform',
       downloadedAt: new Date().toISOString(),
     };
 
@@ -437,32 +672,37 @@ export default function App() {
       body: JSON.stringify(dlRecord),
     }).catch(() => {});
 
-    // Start the real official installer download directly in-page via a hidden sandboxed iframe
-    // so the customer never navigates away from App Bazar (blocks top-navigation & popups).
-    const directUrl = item.directDownloadUrl?.trim();
-    if (directUrl && isSafeUrl(directUrl)) {
+    if (isStoreLandingPageUrl(resolvedUrl)) {
+      // Store pages (e.g. Google Play Store) block iframe framing; open via safe anchor element
+      const link = document.createElement('a');
+      link.href = resolvedUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showToast(
+        lang === 'bn'
+          ? `${item.name}-এর Store পেজ খোলা হচ্ছে (ইনস্টল করতে Store-এ ট্যাপ করুন)...`
+          : `Opening official store page for ${item.name}...`
+      );
+    } else {
+      // Direct installer / .apk file: download directly inside the page without leaving App Bazar
       const iframe = document.createElement('iframe');
       iframe.style.display = 'none';
       iframe.setAttribute('aria-hidden', 'true');
       iframe.setAttribute('referrerpolicy', 'no-referrer');
       iframe.setAttribute('sandbox', 'allow-downloads');
-      iframe.src = directUrl;
+      iframe.src = resolvedUrl;
       document.body.appendChild(iframe);
       setTimeout(() => iframe.remove(), 60000);
       showToast(
         lang === 'bn'
-          ? `${item.name}-এর অফিসিয়াল ডাউনলোড শুরু হয়েছে...`
-          : `Official download started for ${item.name}...`
+          ? `${item.name} (${chosenPlatform || dlRecord.platform})-এর অফিসিয়াল ডাউনলোড শুরু হয়েছে...`
+          : `Official download started for ${item.name} (${chosenPlatform || dlRecord.platform})...`
       );
-      return;
     }
-
-    // No direct installer link configured yet by admin
-    showToast(
-      lang === 'bn'
-        ? `${item.name}-এর ডাইরেক্ট ডাউনলোড লিংক এখনো যুক্ত করা হয়নি।`
-        : `No direct installer URL is configured for ${item.name} yet.`
-    );
   };
 
   const appendSubAdminLog = (user: UserAccount, action: string, details: string) => {
@@ -879,6 +1119,18 @@ export default function App() {
                   ...prev,
                   users: prev.users.map((u) => (u.id === currentUser.id ? { ...u, name } : u)),
                 }));
+                void fetch('/api/users/sync', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    id: currentUser.id,
+                    name,
+                    email: currentUser.email,
+                    loginId: currentUser.loginId,
+                    role: currentUser.role,
+                    favourites: currentUser.favourites,
+                  }),
+                }).catch(() => {});
                 if (auth.currentUser && auth.currentUser.uid === currentUser.id) {
                   void updateUserProfileNameInFirestore(currentUser.id, name);
                 }
@@ -935,8 +1187,11 @@ export default function App() {
                   ...prev,
                   users: prev.users.filter((u) => u.id !== deletingId),
                 }));
+                void fetch(`/api/users/${encodeURIComponent(deletingId)}`, {
+                  method: 'DELETE',
+                }).catch(() => {});
                 if (auth.currentUser) {
-                  void signOutFirebase();
+                  void deleteCurrentFirebaseUser().catch(() => signOutFirebase());
                 }
                 setSessionUserId(null);
                 saveSessionUserId(null);

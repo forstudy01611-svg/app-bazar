@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Download, Heart, Info } from 'lucide-react';
+import { AlertTriangle, Download, Heart, Info } from 'lucide-react';
+import { detectVisitorDevice, getAvailableDownloadPlatforms, getDownloadUrlForPlatform } from '../lib/crypto';
 import { Language, TRANSLATIONS } from '../lib/i18n';
 import { SoftwareItem } from '../types';
 import { SoftwareIcon } from './SoftwareIcon';
@@ -22,7 +23,17 @@ export function SoftwareCard({
   onDownloadClick,
 }: SoftwareCardProps) {
   const [showMobileDesc, setShowMobileDesc] = useState(false);
+  const [deviceWarning, setDeviceWarning] = useState<string | null>(null);
   const t = TRANSLATIONS[lang].card;
+
+  const visitorDevice = detectVisitorDevice();
+  const availablePlatforms = getAvailableDownloadPlatforms(item);
+  const deviceSupported =
+    visitorDevice === 'Unknown' ||
+    (item.platforms.includes(visitorDevice as SoftwareItem['platforms'][number]) &&
+      Boolean(getDownloadUrlForPlatform(item, visitorDevice)));
+
+  const isAndroidBlocked = visitorDevice === 'Android' && !deviceSupported;
 
   return (
     <article className="group relative flex flex-col justify-between rounded-xl bg-white dark:bg-[#082644] border border-slate-200/90 dark:border-slate-800/90 p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-500/50 dark:hover:border-sky-400/50 hover:shadow-lg hover:shadow-slate-900/5 dark:hover:shadow-black/30">
@@ -116,22 +127,59 @@ export function SoftwareCard({
       </div>
 
       {/* Action footer */}
-      <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => onDownloadClick(item)}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 font-semibold text-xs py-2.5 px-3 whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#082644]"
-        >
-          <Download className="h-3.5 w-3.5 shrink-0" />
-          <span>{t.downloadNow}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onOpenDetail(item.id)}
-          className="shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-transparent text-slate-700 dark:text-slate-300 text-xs font-medium py-2.5 px-3 whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-        >
-          {t.details}
-        </button>
+      <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={isAndroidBlocked}
+            onClick={() => {
+              if (!deviceSupported) {
+                const availList = availablePlatforms.length > 0 ? availablePlatforms : item.platforms;
+                setDeviceWarning(
+                  lang === 'bn'
+                    ? `এটি আপনার এই ডিভাইসের (${visitorDevice}) জন্য নেই।${availList.length > 0 ? ` (${availList.join(', ')})` : ''}`
+                    : `Not available for your device (${visitorDevice}).${availList.length > 0 ? ` (${availList.join(', ')})` : ''}`
+                );
+              } else {
+                setDeviceWarning(null);
+              }
+              onDownloadClick(item);
+            }}
+            className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold text-xs py-2.5 px-3 whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#082644] ${
+              isAndroidBlocked
+                ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                : 'bg-sky-600 hover:bg-sky-500 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950'
+            }`}
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {isAndroidBlocked
+                ? lang === 'bn'
+                  ? 'Android ভার্সন নেই'
+                  : 'No Android Version'
+                : t.downloadNow}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenDetail(item.id)}
+            className="shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-transparent text-slate-700 dark:text-slate-300 text-xs font-medium py-2.5 px-3 whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+          >
+            {t.details}
+          </button>
+        </div>
+        {(isAndroidBlocked || deviceWarning) && (
+          <p className="flex items-start gap-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+            <span>
+              {isAndroidBlocked
+                ? lang === 'bn'
+                  ? 'Android ডিভাইস থেকে শুধু Android ভার্সন ডাউনলোড করা যাবে।'
+                  : 'Android users can only download Android versions.'
+                : deviceWarning}
+            </span>
+          </p>
+        )}
       </div>
     </article>
   );

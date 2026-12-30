@@ -10,7 +10,7 @@ import {
   SEED_SETTINGS,
   SEED_SOFTWARE,
 } from './src/data/seedData.ts';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AdminNotification,
   CategoryItem,
@@ -25,12 +25,75 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 
-// Both Firebase and Supabase are intentionally disabled.
+// Firebase is used strictly for Auth on the client; Firestore is disabled.
 const FIREBASE_ENABLED = false;
-const SUPABASE_ENABLED = false;
+
+let cachedSupabase: SupabaseClient | null = null;
+let cachedSupabaseSig = '';
+
+function isSupabaseConfigured(): boolean {
+  return Boolean(
+    (process.env.SUPABASE_URL || '').trim() &&
+      (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
+  );
+}
 
 function getSupabaseClient(_requireServiceRole = false): SupabaseClient | null {
-  return null;
+  const url = (process.env.SUPABASE_URL || '').trim();
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url || !key) return null;
+  const sig = `${url}|${key}`;
+  if (!cachedSupabase || cachedSupabaseSig !== sig) {
+    cachedSupabase = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    cachedSupabaseSig = sig;
+  }
+  return cachedSupabase;
+}
+
+const ALLOWED_PLATFORMS: Platform[] = ['Windows', 'Android', 'Mac', 'Linux'];
+const INTERNAL_REQUEST_CHANNELS = [
+  'feedback-reply',
+  'feedback-like',
+  'subadmin-log',
+  'user-alert',
+  'chatbot-alert',
+];
+
+function sanitizeSafeUrl(value: unknown, allowRelativeAndDataImage = false): string {
+  const raw = String(value || '').trim().slice(0, 2000);
+  if (!raw) return '';
+  if (allowRelativeAndDataImage && (raw.startsWith('/') || raw.startsWith('data:image/'))) {
+    return raw;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function normalizePlatforms(input: unknown): Platform[] {
+  if (!Array.isArray(input)) return ['Windows'];
+  const list = input
+    .map((p) => String(p))
+    .filter((p): p is Platform => (ALLOWED_PLATFORMS as string[]).includes(p));
+  return list.length > 0 ? Array.from(new Set(list)) : ['Windows'];
+}
+
+function normalizePlatformDownloadUrls(input: unknown): Partial<Record<Platform, string>> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const out: Partial<Record<Platform, string>> = {};
+  for (const plat of ALLOWED_PLATFORMS) {
+    const candidate = sanitizeSafeUrl((input as Record<string, unknown>)[plat], false);
+    if (candidate) out[plat] = candidate;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 // --- Supabase row mappers ---
@@ -46,6 +109,7 @@ function mapSupabaseCategory(row: Record<string, unknown>): CategoryItem {
 }
 
 function mapSupabaseSoftware(row: Record<string, unknown>): SoftwareItem {
+  const platformDownloadUrls = normalizePlatformDownloadUrls(row.platform_download_urls);
   return {
     id: String(row.id || ''),
     name: String(row.name || ''),
@@ -60,6 +124,7 @@ function mapSupabaseSoftware(row: Record<string, unknown>): SoftwareItem {
     systemRequirements: String(row.system_requirements || ''),
     officialUrl: String(row.official_url || ''),
     directDownloadUrl: row.direct_download_url ? String(row.direct_download_url) : undefined,
+    platformDownloadUrls,
     iconUrl: String(row.icon_url || ''),
     developer: String(row.developer || ''),
     license: String(row.license || 'Free'),
@@ -104,8 +169,101 @@ function mapSupabaseSettings(row: Record<string, unknown>): SiteSettings {
       github: String(social.github || ''),
       youtube: String(social.youtube || ''),
     },
-    chatbotWelcome: String(row.chatbot_welcome || 'What kind of software do you need?'),
+    chatbotWelcome: String(row.chatbot_welcome || 'স্বাগতম! আপনার কোন ধরনের সফটওয়্যার প্রয়োজন?'),
     chatbotEnabled: row.chatbot_enabled !== false,
+  };
+}
+
+function toSupabaseCategoryRow(item: Partial<CategoryItem>) {
+  const id = String(item.id || '').trim().slice(0, 128);
+  const name = String(item.name || '').trim().slice(0, 120);
+  const slug = String(item.slug || name)
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 120);
+  return {
+    id,
+    slug: slug || id,
+    name,
+    description: String(item.description || '').trim().slice(0, 600),
+    icon_key: String(item.iconKey || 'globe').trim().slice(0, 60),
+    display_order: Number.isFinite(Number(item.order)) ? Number(item.order) : 0,
+  };
+}
+
+function toSupabaseSoftwareRow(item: Partial<SoftwareItem>) {
+  const platformDownloadUrls = normalizePlatformDownloadUrls(item.platformDownloadUrls) || {};
+  const firstPlatUrl = Object.values(platformDownloadUrls)[0] || '';
+  const directDownloadUrl = sanitizeSafeUrl(item.directDownloadUrl, false) || firstPlatUrl;
+  const officialUrl = sanitizeSafeUrl(item.officialUrl, false) || '';
+  return {
+    id: String(item.id || '').trim().slice(0, 128),
+    name: String(item.name || '').trim().slice(0, 160),
+    category_id: String(item.categoryId || '').trim().slice(0, 128),
+    version: String(item.version || 'Latest').trim().slice(0, 60),
+    architecture: String(item.architecture || '64-bit').trim().slice(0, 40),
+    size: String(item.size || 'Varies').trim().slice(0, 60),
+    platforms: normalizePlatforms(item.platforms),
+    is_new: Boolean(item.isNew),
+    short_description: String(item.shortDescription || '').trim().slice(0, 600),
+    description: String(item.description || '').trim().slice(0, 6000),
+    system_requirements: String(item.systemRequirements || '').trim().slice(0, 1000),
+    official_url: officialUrl,
+    direct_download_url: directDownloadUrl,
+    platform_download_urls: platformDownloadUrls,
+    icon_url: sanitizeSafeUrl(item.iconUrl, true),
+    developer: String(item.developer || '').trim().slice(0, 120),
+    license: String(item.license || 'Free').trim().slice(0, 80),
+    tags: Array.isArray(item.tags)
+      ? item.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean).slice(0, 20)
+      : [],
+    download_count: Math.max(0, Math.floor(Number(item.downloadCount) || 0)),
+    created_at: item.createdAt ? String(item.createdAt) : new Date().toISOString(),
+  };
+}
+
+function toSupabaseContentRow(item: Partial<ContentEntry>) {
+  const allowedTypes = ['ebook', 'course', 'blog', 'about'];
+  const type = allowedTypes.includes(String(item.type)) ? String(item.type) : 'about';
+  return {
+    id: String(item.id || '').trim().slice(0, 128),
+    type,
+    title: String(item.title || '').trim().slice(0, 200),
+    summary: String(item.summary || '').trim().slice(0, 1000),
+    body: String(item.body || '').trim().slice(0, 15000),
+    author: String(item.author || 'App Bazar').trim().slice(0, 120),
+    published_at: item.publishedAt ? String(item.publishedAt) : new Date().toISOString(),
+    external_url: sanitizeSafeUrl(item.externalUrl, false),
+    cover_url: sanitizeSafeUrl(item.coverUrl, true),
+    meta_label: String(item.metaLabel || '').trim().slice(0, 80),
+  };
+}
+
+function toSupabaseSettingsRow(item: Partial<SiteSettings>) {
+  const social = (item.socialLinks || {}) as Record<string, unknown>;
+  return {
+    id: 'main',
+    brand_name: String(item.brandName || 'App Bazar').trim().slice(0, 100),
+    logo_url: sanitizeSafeUrl(item.logoUrl, true),
+    hero_title: String(item.heroTitle || '').trim().slice(0, 240),
+    hero_subtitle: String(item.heroSubtitle || '').trim().slice(0, 600),
+    hero_banner_url: sanitizeSafeUrl(item.heroBannerUrl, true),
+    footer_about: String(item.footerAbout || '').trim().slice(0, 1000),
+    advertise_text: String(item.advertiseText || '').trim().slice(0, 4000),
+    copyright_text: String(item.copyrightText || '').trim().slice(0, 240),
+    social_links: {
+      facebook: sanitizeSafeUrl(social.facebook, false),
+      instagram: sanitizeSafeUrl(social.instagram, false),
+      twitter: sanitizeSafeUrl(social.twitter, false),
+      whatsapp: sanitizeSafeUrl(social.whatsapp, false),
+      telegram: sanitizeSafeUrl(social.telegram, false),
+      github: sanitizeSafeUrl(social.github, false),
+      youtube: sanitizeSafeUrl(social.youtube, false),
+    },
+    chatbot_welcome: String(item.chatbotWelcome || '').trim().slice(0, 400),
+    chatbot_enabled: item.chatbotEnabled !== false,
   };
 }
 
@@ -128,7 +286,7 @@ function getGeminiClient(): GoogleGenAI | null {
 const SLANG_PATTERN =
   /\b(fuck|shit|bitch|asshole|bastard|dick|idiot|stupid|moron|dumb|cunt|whore|slut|motherfucker|mc|bc|bal|shala|choda|magi|khanki|harami|bokachoda|kuttar|chud|randi|gali|suar|gadha)\b/i;
 
-// --- Firestore REST helpers (disabled) ---
+// --- Firestore REST helpers (disabled; Firebase is Auth-only) ---
 async function fetchFirestoreCollection<T>(_collectionName: string, _pageSize = 200): Promise<T[]> {
   return [];
 }
@@ -143,17 +301,19 @@ async function startServer() {
 
   // --- Health & Integration Status ---
   app.get('/api/health', (_req, res) => {
+    const supabaseConfigured = isSupabaseConfigured();
     res.json({
       ok: true,
       service: 'app-bazar-api',
       firebase: {
         enabled: FIREBASE_ENABLED,
-        configured: false,
+        authOnly: true,
+        configured: true,
       },
       supabase: {
-        enabled: SUPABASE_ENABLED,
-        configured: false,
-        writeEnabled: false,
+        enabled: supabaseConfigured,
+        configured: supabaseConfigured,
+        writeEnabled: supabaseConfigured,
       },
     });
   });
@@ -381,13 +541,31 @@ async function startServer() {
     }
 
     try {
-      await sb.from('download_logs').insert({
+      const { error: dlErr } = await sb.from('download_logs').insert({
         id,
         user_id: userId,
         software_id: softwareId,
         software_name: softwareName,
         platform,
       });
+
+      if (dlErr) {
+        const seedMatch = SEED_SOFTWARE.find((s) => s.id === softwareId);
+        if (seedMatch) {
+          const seedCat = SEED_CATEGORIES.find((c) => c.id === seedMatch.categoryId);
+          if (seedCat) {
+            await sb.from('categories').upsert(toSupabaseCategoryRow(seedCat));
+          }
+          await sb.from('software').upsert(toSupabaseSoftwareRow(seedMatch));
+          await sb.from('download_logs').insert({
+            id,
+            user_id: userId,
+            software_id: softwareId,
+            software_name: softwareName,
+            platform,
+          });
+        }
+      }
 
       const { data: current } = await sb
         .from('software')
@@ -833,17 +1011,19 @@ async function startServer() {
   app.post('/api/chat', async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const message = String(body.message || '').trim().slice(0, 1200);
-    const lang = body.lang === 'bn' ? 'bn' : 'en';
+    const lang = body.lang === 'en' ? 'en' : 'bn';
+    const visitorDevice = String(body.visitorDevice || 'Unknown').trim().slice(0, 32);
     const history = Array.isArray(body.history)
       ? body.history
-          .slice(-8)
+          .slice(-10)
           .map((h) => {
             const row = h as { sender?: string; text?: string };
-            return `${row.sender === 'user' ? 'User' : 'Assistant'}: ${String(row.text || '').slice(0, 350)}`;
+            return `${row.sender === 'user' ? 'User' : 'Assistant'}: ${String(row.text || '').slice(0, 400)}`;
           })
           .join('\n')
       : '';
     const catalogRaw = Array.isArray(body.softwareCatalog) ? body.softwareCatalog : [];
+    const categoriesRaw = Array.isArray(body.categories) ? body.categories : [];
 
     if (!message) {
       res.status(400).json({ error: 'Empty message' });
@@ -853,10 +1033,15 @@ async function startServer() {
     // Immediate slang / profanity protection
     if (SLANG_PATTERN.test(message)) {
       res.json({
-        reply: "Sorry sir, for my fault — please don't use slang.",
+        reply:
+          lang === 'bn'
+            ? 'দুঃখিত, অনুগ্রহ করে ভদ্র ভাষায় কথা বলুন। আমি আপনাকে সাহায্য করতেই এখানে আছি।'
+            : "Sorry sir, please keep the conversation respectful. I'm here to help you.",
         recommendedAppIds: [],
         notInCatalogApps: [],
+        suggestedCategoryIds: [],
         askForSimilar: false,
+        suggestedFollowUps: [],
       });
       return;
     }
@@ -868,47 +1053,71 @@ async function startServer() {
     }
 
     const wantsDetail =
-      /(explain|detail|details|more info|elaborate|step by step|bistarito|boro kore|bujhaye|বিস্তারিত|বড় করে|বুঝিয়ে)/i.test(
+      /(explain|detail|details|more info|elaborate|step by step|bistarito|boro kore|bujhaye|keno|বিস্তারিত|বড় করে|বুঝিয়ে|কেন ভালো)/i.test(
         message
       );
 
-    const catalogLines = (catalogRaw.length > 0 ? catalogRaw : SEED_SOFTWARE)
-      .slice(0, 80)
-      .map((item) => {
-        const s = item as Partial<SoftwareItem>;
-        return `${s.id}|${s.name}|${(s.platforms || []).join(',')}|${s.architecture || '64-bit'}|${(s.systemRequirements || '').slice(0, 75)}`;
-      })
-      .join('\n');
+    const effectiveCatalog = catalogRaw.length > 0 ? catalogRaw : SEED_SOFTWARE;
+    const catalogLines =
+      effectiveCatalog.length > 0
+        ? effectiveCatalog
+            .slice(0, 80)
+            .map((item) => {
+              const s = item as Partial<SoftwareItem>;
+              return `${s.id}|${s.name}|cat:${s.categoryId}|${(s.platforms || []).join(',')}|${s.architecture || '64-bit'}|${(s.shortDescription || '').slice(0, 70)}|${(s.systemRequirements || '').slice(0, 75)}`;
+            })
+            .join('\n')
+        : '(Catalog is currently empty — 0 software items listed yet)';
+
+    const categoryLines =
+      categoriesRaw.length > 0
+        ? categoriesRaw
+            .slice(0, 20)
+            .map((c) => {
+              const cat = c as { id?: string; name?: string; bnName?: string };
+              return `${cat.id}|${cat.name || ''}${cat.bnName ? ` (${cat.bnName})` : ''}`;
+            })
+            .join('\n')
+        : '';
 
     const responseLangRule =
       lang === 'bn'
-        ? 'Language: BANGLA (বাংলা script). Keep app names & technical terms (CPU, GPU, RAM, 64-bit) in English.'
-        : 'Language: ENGLISH.';
-
-    const outOfTopicPhrase =
-      lang === 'bn'
-        ? 'Sorry sir, আমার এই বিষয়ে জানা নেই তাই আমি বলতে পারব না।'
-        : 'Sorry sir, amar ei bisoye jana nei tai ami bolte parbo na.';
+        ? 'Language: Natural, warm, conversational BANGLA (বাংলা script). Understand Bangla, Banglish (Romanized Bengali like "mon kharap", "pc slow hoye geche", "tumi ke", "ki korbo"), and English effortlessly. Keep only software names & standard tech terms (CPU, GPU, RAM, 64-bit, Windows, Android, Mac, Linux, PDF) in English.'
+        : 'Language: Warm, natural conversational ENGLISH.';
 
     const lengthRule = wantsDetail
-      ? 'The user asked for a detailed explanation: give a clear, thorough 8-12 line response.'
-      : 'Keep the reply concise, direct, and simple: around 4-6 short lines max (easy to read fast, never long essays).';
+      ? 'The user wants a thorough answer: respond clearly in 6-10 short readable lines.'
+      : 'Keep the reply concise, warm, and easy to skim on mobile: around 3-5 natural lines max.';
 
-    const systemInstruction = `You are "App Bazar Chat Help", the software & PC spec advisor for App Bazar.
+    const systemInstruction = `You are "App Bazar Chat Help", a perceptive, emotionally intelligent, friendly Bangladeshi tech companion for the App Bazar software directory.
 ${responseLangRule}
+Visitor device detected: ${visitorDevice}.
 
-RULES:
-1. SLANG: If profanity/insult -> reply strictly: "Sorry sir, for my fault — please don't use slang." and empty arrays.
-2. OUT-OF-TOPIC: If unrelated to software/apps/PC/phone specs/App Bazar -> reply strictly: "${outOfTopicPhrase}" and empty arrays.
-3. TASKS & SIMILAR APPS: Tell which app fits the task, what it does, and ask if they want similar apps (askForSimilar=true).
-4. AVAILABILITY: Check Catalog (id|name|platforms|arch|sysReq). If available -> confirm & include id(s) in recommendedAppIds (max 3) so they get the direct link card. If missing -> state it is not added yet AND list missing app name(s) in notInCatalogApps to alert admin immediately.
-5. HARDWARE SPECS: From any CPU/GPU/RAM/OS mentioned, advise the exact suitable app, build/architecture (32/64-bit, lightweight), whether available, and its id if in catalog.
+HOW TO THINK LIKE A SMART HUMAN:
+1. READ BETWEEN THE LINES ("মানুষের ভাবনা বুঝা"): People don't always name a software. They express feelings, frustrations, ambitions, or vague situations:
+   - "mon kharap / bore lagche / time pass" -> Empathize warmly like a friend, suggest games, movies, music, or fun creative apps, and include relevant category IDs in suggestedCategoryIds.
+   - "pc hang / phone slow / ram kom / storage full" -> Empathize with their frustration, explain briefly that lightweight/low-RAM apps help, ask RAM/CPU specs if helpful, and prioritize lightweight 32-bit/low-size apps.
+   - "youtube shuru korbo / vlog / freelancing / coding sikhbo / study" -> Encourage their goal warmly and connect their dream to Video Editing, Photo & Design, Developer Tools, or Office categories.
+   - Small talk / identity ("tumi ke?", "kemon acho?", "bangla bujho?", "tumi ki manusher kotha bujho?") -> Respond naturally and warmly as an intelligent friend who understands their thoughts and wants to make their digital work & life easier. Never snap with a robotic refusal on human small-talk!
+2. USE CONVERSATION HISTORY: Resolve follow-ups like "ar kono?", "similar", "eta ki android e cholbe?", "bistarito bolo", "halka kono?" using the prior messages seamlessly.
+3. RESPECT CATALOG HONESTLY:
+   - If matching apps exist in CATALOG, recommend up to 3 best-fit IDs in recommendedAppIds (respecting visitorDevice=${visitorDevice} or explicit platform).
+   - If CATALOG is empty or lacks matching software for a general category/mood/listing query ("ki ki app ache?"), NEVER invent fake apps and NEVER put questions/phrases/categories in notInCatalogApps! Simply explain warmly what's available or which categories fit, and ask if they have a specific app name in mind.
+   - ONLY put a specific proper software brand/app name in notInCatalogApps if the user explicitly asked for that named software (e.g. "Photoshop", "CapCut", "WinRAR", "IDM") and it is missing from CATALOG. Even then, give helpful empathy and free alternatives!
+4. GENTLE TOPIC STEERING: If someone asks something completely unrelated to tech/apps/feelings/work (e.g. cooking recipes or math homework), respond politely with warmth—don't sound rude or robotic—and gently steer back to how you can help with apps, games, study/work tools, or device performance.
+5. INTERACTIVE CHIPS:
+   - Populate suggestedCategoryIds (0 to 3 IDs from CATEGORIES) whenever showing categories helps the user explore.
+   - Populate suggestedFollowUps (0 to 2 short clickable Bangla follow-up questions/prompts, under 6 words each) when natural to keep the conversation flowing.
+   - Set askForSimilar=true when recommending an app or discussing alternatives.
 6. LENGTH: ${lengthRule}
+
+CATEGORIES:
+${categoryLines || '(Default categories)'}
 
 CATALOG:
 ${catalogLines}`;
 
-    const promptInput = history ? `History:\n${history}\nUser: ${message}` : message;
+    const promptInput = history ? `Conversation History:\n${history}\n\nLatest User Message: ${message}` : message;
 
     try {
       const interaction = await ai.interactions.create({
@@ -916,8 +1125,8 @@ ${catalogLines}`;
         input: promptInput,
         system_instruction: systemInstruction,
         generation_config: {
-          thinking_level: 'minimal',
-          max_output_tokens: wantsDetail ? 850 : 340,
+          thinking_level: 'medium',
+          max_output_tokens: 2048,
         },
         response_format: {
           type: 'text',
@@ -928,7 +1137,9 @@ ${catalogLines}`;
               reply: { type: 'string' },
               recommendedAppIds: { type: 'array', items: { type: 'string' } },
               notInCatalogApps: { type: 'array', items: { type: 'string' } },
+              suggestedCategoryIds: { type: 'array', items: { type: 'string' } },
               askForSimilar: { type: 'boolean' },
+              suggestedFollowUps: { type: 'array', items: { type: 'string' } },
             },
             required: ['reply', 'recommendedAppIds', 'notInCatalogApps', 'askForSimilar'],
           },
@@ -941,7 +1152,9 @@ ${catalogLines}`;
         reply?: string;
         recommendedAppIds?: string[];
         notInCatalogApps?: string[];
+        suggestedCategoryIds?: string[];
         askForSimilar?: boolean;
+        suggestedFollowUps?: string[];
       };
 
       res.json({
@@ -952,7 +1165,13 @@ ${catalogLines}`;
         notInCatalogApps: Array.isArray(parsed.notInCatalogApps)
           ? parsed.notInCatalogApps.map(String).filter((s) => s.trim().length > 1).slice(0, 3)
           : [],
+        suggestedCategoryIds: Array.isArray(parsed.suggestedCategoryIds)
+          ? parsed.suggestedCategoryIds.map(String).slice(0, 4)
+          : [],
         askForSimilar: Boolean(parsed.askForSimilar),
+        suggestedFollowUps: Array.isArray(parsed.suggestedFollowUps)
+          ? parsed.suggestedFollowUps.map(String).filter((s) => s.trim().length > 1).slice(0, 3)
+          : [],
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gemini chat failed';
@@ -1147,6 +1366,212 @@ ${catalogLines}`;
     }
   });
 
+  app.patch('/api/contact/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 128);
+    const rawStatus = String((req.body || {}).status || '').trim();
+    const status = rawStatus === 'read' || rawStatus === 'replied' ? rawStatus : 'unread';
+    const sb = getSupabaseClient(true);
+    if (!sb || !id) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      const { error } = await sb.from('contact_messages').update({ status }).eq('id', id);
+      if (error) {
+        res.status(500).json({ error: 'Could not update message status in Supabase' });
+        return;
+      }
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(500).json({ error: 'Could not update message status in Supabase' });
+    }
+  });
+
+  app.post('/api/categories', async (req, res) => {
+    const body = (req.body || {}) as Partial<CategoryItem>;
+    const row = toSupabaseCategoryRow(body);
+    if (!row.id || !row.name) {
+      res.status(400).json({ error: 'Invalid category payload' });
+      return;
+    }
+    const sb = getSupabaseClient(true);
+    if (!sb) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      const { error } = await sb.from('categories').upsert(row);
+      if (error) {
+        res.status(500).json({ error: 'Could not save category to Supabase' });
+        return;
+      }
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(500).json({ error: 'Could not save category to Supabase' });
+    }
+  });
+
+  app.delete('/api/categories/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 128);
+    const sb = getSupabaseClient(true);
+    if (!sb || !id) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      await sb.from('categories').delete().eq('id', id);
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(500).json({ error: 'Could not delete category from Supabase' });
+    }
+  });
+
+  app.post('/api/software', async (req, res) => {
+    const body = (req.body || {}) as Partial<SoftwareItem>;
+    const row = toSupabaseSoftwareRow(body);
+    if (!row.id || !row.name || !row.category_id) {
+      res.status(400).json({ error: 'Invalid software payload' });
+      return;
+    }
+    const sb = getSupabaseClient(true);
+    if (!sb) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      const seedCat = SEED_CATEGORIES.find((c) => c.id === row.category_id);
+      if (seedCat) {
+        await sb.from('categories').upsert(toSupabaseCategoryRow(seedCat));
+      }
+      const { error } = await sb.from('software').upsert(row);
+      if (error) {
+        res.status(500).json({ error: 'Could not save software to Supabase' });
+        return;
+      }
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(500).json({ error: 'Could not save software to Supabase' });
+    }
+  });
+
+  app.delete('/api/software/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 128);
+    const sb = getSupabaseClient(true);
+    if (!sb || !id) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      await sb.from('software').delete().eq('id', id);
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(500).json({ error: 'Could not delete software from Supabase' });
+    }
+  });
+
+  app.post('/api/content', async (req, res) => {
+    const body = (req.body || {}) as Partial<ContentEntry>;
+    const row = toSupabaseContentRow(body);
+    if (!row.id || !row.title) {
+      res.status(400).json({ error: 'Invalid content payload' });
+      return;
+    }
+    const sb = getSupabaseClient(true);
+    if (!sb) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      const { error } = await sb.from('content_entries').upsert(row);
+      if (error) {
+        res.status(500).json({ error: 'Could not save content entry to Supabase' });
+        return;
+      }
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(500).json({ error: 'Could not save content entry to Supabase' });
+    }
+  });
+
+  app.delete('/api/content/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 128);
+    const sb = getSupabaseClient(true);
+    if (!sb || !id) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      await sb.from('content_entries').delete().eq('id', id);
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(500).json({ error: 'Could not delete content entry from Supabase' });
+    }
+  });
+
+  app.post('/api/settings', async (req, res) => {
+    const body = (req.body || {}) as Partial<SiteSettings>;
+    const row = toSupabaseSettingsRow(body);
+    if (!row.brand_name) {
+      res.status(400).json({ error: 'Invalid settings payload' });
+      return;
+    }
+    const sb = getSupabaseClient(true);
+    if (!sb) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      const { error } = await sb.from('site_settings').upsert(row);
+      if (error) {
+        res.status(500).json({ error: 'Could not save settings to Supabase' });
+        return;
+      }
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(500).json({ error: 'Could not save settings to Supabase' });
+    }
+  });
+
+  app.get('/api/requests', async (req, res) => {
+    const userIdFilter = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+    const sb = getSupabaseClient(true);
+    if (!sb) {
+      res.json({ requests: [], source: 'local' });
+      return;
+    }
+    try {
+      let query = sb
+        .from('software_requests')
+        .select('*')
+        .not('user_id', 'in', `(${INTERNAL_REQUEST_CHANNELS.map((c) => `"${c}"`).join(',')})`)
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (userIdFilter) {
+        query = query.eq('user_id', userIdFilter);
+      }
+      const { data, error } = await query;
+      if (error || !data) {
+        res.json({ requests: [], source: 'local' });
+        return;
+      }
+      const requests = data.map((row) => ({
+        id: String(row.id || ''),
+        userId: String(row.user_id || ''),
+        userName: String(row.user_name || 'Member'),
+        softwareName: String(row.software_name || ''),
+        platform: (row.platform || 'Windows') as Platform,
+        officialUrl: String(row.official_url || ''),
+        reason: String(row.reason || ''),
+        status:
+          row.status === 'approved' || row.status === 'declined' ? row.status : 'pending',
+        createdAt: String(row.created_at || new Date().toISOString()),
+      }));
+      res.json({ requests, source: 'supabase' });
+    } catch {
+      res.json({ requests: [], source: 'local' });
+    }
+  });
+
   app.post('/api/requests', async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const id = String(body.id || `req-${Date.now()}`).trim().slice(0, 128);
@@ -1154,7 +1579,7 @@ ${catalogLines}`;
     const userName = String(body.userName || '').trim().slice(0, 100);
     const softwareName = String(body.softwareName || '').trim().slice(0, 120);
     const platform = String(body.platform || 'Windows').trim().slice(0, 40);
-    const officialUrl = String(body.officialUrl || '').trim().slice(0, 500);
+    const officialUrl = sanitizeSafeUrl(body.officialUrl, false);
     const reason = String(body.reason || '').trim().slice(0, 1000);
 
     if (!userId || softwareName.length < 2) {
@@ -1189,12 +1614,239 @@ ${catalogLines}`;
     }
   });
 
-  app.post('/api/supabase/sync', (_req, res) => {
-    res.status(400).json({
-      ok: false,
-      disabled: true,
-      error: 'Supabase is currently disabled.',
-    });
+  app.patch('/api/requests/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 128);
+    const rawStatus = String((req.body || {}).status || '').trim();
+    const status = rawStatus === 'approved' || rawStatus === 'declined' ? rawStatus : 'pending';
+    const sb = getSupabaseClient(true);
+    if (!sb || !id) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      const { error } = await sb.from('software_requests').update({ status }).eq('id', id);
+      if (error) {
+        res.status(500).json({ error: 'Could not update request in Supabase' });
+        return;
+      }
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(500).json({ error: 'Could not update request in Supabase' });
+    }
+  });
+
+  app.get('/api/users', async (_req, res) => {
+    const sb = getSupabaseClient(true);
+    if (!sb) {
+      res.json({ users: [], source: 'local' });
+      return;
+    }
+    try {
+      const { data, error } = await sb
+        .from('app_users')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(300);
+      if (error || !data) {
+        res.json({ users: [], source: 'local' });
+        return;
+      }
+      const users = data.map((row) => ({
+        id: String(row.id || ''),
+        name: String(row.name || 'User'),
+        email: String(row.email || ''),
+        loginId: String(row.login_id || row.email || ''),
+        role: row.role === 'admin' ? ('admin' as const) : ('customer' as const),
+        blocked: Boolean(row.blocked),
+        favourites: Array.isArray(row.favourites) ? row.favourites.map(String) : [],
+        createdAt: String(row.created_at || new Date().toISOString()),
+      }));
+      res.json({ users, source: 'supabase' });
+    } catch {
+      res.json({ users: [], source: 'local' });
+    }
+  });
+
+  app.post('/api/users/sync', async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const id = String(body.id || '').trim().slice(0, 128);
+    if (!id) {
+      res.status(400).json({ error: 'Missing user id' });
+      return;
+    }
+    const sb = getSupabaseClient(true);
+    if (!sb) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      const { data: existing } = await sb
+        .from('app_users')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+
+      const favourites = Array.isArray(existing?.favourites)
+        ? existing.favourites.map(String)
+        : Array.isArray(body.favourites)
+          ? body.favourites.map(String).slice(0, 200)
+          : [];
+      const blocked = existing ? Boolean(existing.blocked) : Boolean(body.blocked);
+      const name = String(body.name || existing?.name || 'User').trim().slice(0, 120);
+      const email = String(body.email || existing?.email || '').trim().slice(0, 160);
+      const loginId = String(body.loginId || existing?.login_id || email).trim().slice(0, 160);
+      const role = existing?.role === 'admin' || body.role === 'admin' ? 'admin' : 'customer';
+
+      const { error } = await sb.from('app_users').upsert({
+        id,
+        name,
+        email,
+        login_id: loginId,
+        role,
+        blocked,
+        favourites,
+      });
+      if (error) {
+        res.status(202).json({ ok: true, persistedToSupabase: false });
+        return;
+      }
+      res.json({
+        ok: true,
+        persistedToSupabase: true,
+        user: { id, name, email, loginId, role, blocked, favourites },
+      });
+    } catch {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+    }
+  });
+
+  app.patch('/api/users/:id/favourites', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 128);
+    const favourites = Array.isArray((req.body || {}).favourites)
+      ? ((req.body || {}).favourites as unknown[]).map((f) => String(f).slice(0, 128)).slice(0, 200)
+      : [];
+    const sb = getSupabaseClient(true);
+    if (!sb || !id) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      await sb.from('app_users').update({ favourites }).eq('id', id);
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+    }
+  });
+
+  app.patch('/api/users/:id/block', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 128);
+    const blocked = Boolean((req.body || {}).blocked);
+    const sb = getSupabaseClient(true);
+    if (!sb || !id) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      await sb.from('app_users').update({ blocked }).eq('id', id);
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+    }
+  });
+
+  app.delete('/api/users/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 128);
+    const sb = getSupabaseClient(true);
+    if (!sb || !id) {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+      return;
+    }
+    try {
+      await sb.from('app_users').delete().eq('id', id);
+      res.json({ ok: true, persistedToSupabase: true });
+    } catch {
+      res.status(202).json({ ok: true, persistedToSupabase: false });
+    }
+  });
+
+  app.post('/api/supabase/sync', async (req, res) => {
+    const sb = getSupabaseClient(true);
+    if (!sb) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        error: 'Supabase environment variables are not configured on the server.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      categories?: Partial<CategoryItem>[];
+      software?: Partial<SoftwareItem>[];
+      content?: Partial<ContentEntry>[];
+      settings?: Partial<SiteSettings>;
+    };
+
+    const categories =
+      Array.isArray(body.categories) && body.categories.length > 0
+        ? body.categories
+        : SEED_CATEGORIES;
+    const software =
+      Array.isArray(body.software) && body.software.length > 0 ? body.software : SEED_SOFTWARE;
+    const content =
+      Array.isArray(body.content) && body.content.length > 0 ? body.content : SEED_CONTENT;
+    const settings = body.settings || SEED_SETTINGS;
+
+    try {
+      const catRows = categories.map(toSupabaseCategoryRow).filter((r) => r.id && r.name);
+      if (catRows.length > 0) {
+        const { error } = await sb.from('categories').upsert(catRows);
+        if (error) {
+          res.status(500).json({ ok: false, error: error.message });
+          return;
+        }
+      }
+
+      const swRows = software.map(toSupabaseSoftwareRow).filter((r) => r.id && r.name);
+      if (swRows.length > 0) {
+        const { error } = await sb.from('software').upsert(swRows);
+        if (error) {
+          res.status(500).json({ ok: false, error: error.message });
+          return;
+        }
+      }
+
+      const contentRows = content.map(toSupabaseContentRow).filter((r) => r.id && r.title);
+      if (contentRows.length > 0) {
+        const { error } = await sb.from('content_entries').upsert(contentRows);
+        if (error) {
+          res.status(500).json({ ok: false, error: error.message });
+          return;
+        }
+      }
+
+      const settingsRow = toSupabaseSettingsRow(settings);
+      const { error: settingsErr } = await sb.from('site_settings').upsert(settingsRow);
+      if (settingsErr) {
+        res.status(500).json({ ok: false, error: settingsErr.message });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        persistedToSupabase: true,
+        counts: {
+          categories: catRows.length,
+          software: swRows.length,
+          content: contentRows.length,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Supabase sync failed',
+      });
+    }
   });
 
   // --- Frontend serving (Vite dev middleware in dev, dist/ static in prod) ---

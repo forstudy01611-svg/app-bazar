@@ -110,7 +110,7 @@ export function Footer({ settings, lang, onNavigate }: FooterProps) {
     <footer className="mt-16 border-t border-slate-200 dark:border-neutral-800 bg-white text-slate-900 dark:bg-black dark:text-white transition-colors">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
-          <div className="md:col-span-5 space-y-3">
+          <div className="md:col-span-6 space-y-3">
             <button
               type="button"
               onClick={() => onNavigate({ view: 'home' })}
@@ -123,7 +123,7 @@ export function Footer({ settings, lang, onNavigate }: FooterProps) {
             </p>
           </div>
 
-          <div className="md:col-span-2 space-y-3">
+          <div className="md:col-span-3 space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-900 dark:text-white">
               {t.directory}
             </h3>
@@ -167,7 +167,7 @@ export function Footer({ settings, lang, onNavigate }: FooterProps) {
             </ul>
           </div>
 
-          <div className="md:col-span-2 space-y-3">
+          <div className="md:col-span-3 space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-900 dark:text-white">
               {t.company}
             </h3>
@@ -200,28 +200,6 @@ export function Footer({ settings, lang, onNavigate }: FooterProps) {
                 </button>
               </li>
             </ul>
-          </div>
-
-          <div className="md:col-span-3 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-900 dark:text-white">
-              {t.community}
-            </h3>
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              {officialSocials.map((s) => (
-                <a
-                  key={s.label}
-                  href={sanitizeExternalUrl(s.url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={s.label}
-                  title={s.label}
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-neutral-800 bg-slate-50 dark:bg-neutral-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-neutral-100 hover:border-sky-500 transition-colors"
-                >
-                  {s.icon}
-                  <span>{s.label}</span>
-                </a>
-              ))}
-            </div>
           </div>
         </div>
 

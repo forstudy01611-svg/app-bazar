@@ -24,6 +24,7 @@ create table if not exists public.software (
   system_requirements text not null default '',
   official_url text not null,
   direct_download_url text default '',
+  platform_download_urls jsonb not null default '{}'::jsonb,
   icon_url text not null default '',
   developer text not null default '',
   license text not null default 'Free',
@@ -31,6 +32,10 @@ create table if not exists public.software (
   download_count integer not null default 0,
   created_at timestamptz not null default now()
 );
+
+-- Safe column upgrade if software table already existed
+alter table public.software
+  add column if not exists platform_download_urls jsonb not null default '{}'::jsonb;
 
 create table if not exists public.content_entries (
   id text primary key,
@@ -56,7 +61,7 @@ create table if not exists public.site_settings (
   advertise_text text not null default '',
   copyright_text text not null default '',
   social_links jsonb not null default '{}'::jsonb,
-  chatbot_welcome text not null default 'What kind of software do you need?',
+  chatbot_welcome text not null default 'স্বাগতম! আপনার কোন ধরনের সফটওয়্যার প্রয়োজন?',
   chatbot_enabled boolean not null default true
 );
 
@@ -100,6 +105,23 @@ create table if not exists public.admin_notifications (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.app_users (
+  id text primary key,
+  name text not null default '',
+  email text not null default '',
+  login_id text not null default '',
+  role text not null default 'customer' check (role in ('admin', 'customer')),
+  blocked boolean not null default false,
+  favourites text[] not null default '{}',
+  created_at timestamptz not null default now()
+);
+
+-- Helpful query indexes
+create index if not exists idx_software_category_id on public.software(category_id);
+create index if not exists idx_software_requests_user_id on public.software_requests(user_id);
+create index if not exists idx_download_logs_software_id on public.download_logs(software_id);
+create index if not exists idx_contact_messages_created_at on public.contact_messages(created_at desc);
+
 -- Enable Row Level Security
 alter table public.categories enable row level security;
 alter table public.software enable row level security;
@@ -109,6 +131,7 @@ alter table public.contact_messages enable row level security;
 alter table public.software_requests enable row level security;
 alter table public.download_logs enable row level security;
 alter table public.admin_notifications enable row level security;
+alter table public.app_users enable row level security;
 
 -- Public read access for directory catalog tables
 drop policy if exists "Public read categories" on public.categories;
@@ -128,4 +151,3 @@ grant usage on schema public to anon, authenticated, service_role;
 grant select on public.categories, public.software, public.content_entries, public.site_settings to anon, authenticated;
 grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;
-

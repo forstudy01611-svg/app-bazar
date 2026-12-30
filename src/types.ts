@@ -29,6 +29,7 @@ export interface SoftwareItem {
   systemRequirements: string;
   officialUrl: string;
   directDownloadUrl?: string;
+  platformDownloadUrls?: Partial<Record<Platform, string>>;
   iconUrl: string;
   developer: string;
   license: string;

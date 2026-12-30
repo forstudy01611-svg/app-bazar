@@ -213,3 +213,81 @@ export function slugify(text: string): string {
 export function generateId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
+
+export type DetectedDevice = 'Windows' | 'Android' | 'Mac' | 'Linux' | 'iOS' | 'Unknown';
+
+export function detectVisitorDevice(): DetectedDevice {
+  if (typeof navigator === 'undefined') return 'Unknown';
+  const ua = `${navigator.userAgent || ''} ${navigator.platform || ''}`.toLowerCase();
+  if (/android/.test(ua)) return 'Android';
+  if (/iphone|ipad|ipod/.test(ua)) return 'iOS';
+  if (/win/.test(ua)) return 'Windows';
+  if (/mac/.test(ua)) return 'Mac';
+  if (/linux|x11/.test(ua)) return 'Linux';
+  return 'Unknown';
+}
+
+export function getDownloadUrlForPlatform(
+  item: {
+    platforms: string[];
+    directDownloadUrl?: string;
+    platformDownloadUrls?: Record<string, string | undefined>;
+  },
+  platform: string
+): string {
+  const perPlat = item.platformDownloadUrls?.[platform]?.trim();
+  if (perPlat) return perPlat;
+
+  const hasAnyPerPlatform = Boolean(
+    item.platformDownloadUrls &&
+      Object.values(item.platformDownloadUrls).some((v) => Boolean(v && v.trim()))
+  );
+  if (!hasAnyPerPlatform && item.platforms.includes(platform) && item.directDownloadUrl?.trim()) {
+    return item.directDownloadUrl.trim();
+  }
+  return '';
+}
+
+export function getAvailableDownloadPlatforms(item: {
+  platforms: string[];
+  directDownloadUrl?: string;
+  platformDownloadUrls?: Record<string, string | undefined>;
+}): string[] {
+  const hasAnyPerPlatform = Boolean(
+    item.platformDownloadUrls &&
+      Object.values(item.platformDownloadUrls).some((v) => Boolean(v && v.trim()))
+  );
+  if (hasAnyPerPlatform && item.platformDownloadUrls) {
+    return item.platforms.filter((p) => Boolean(item.platformDownloadUrls?.[p]?.trim()));
+  }
+  return item.directDownloadUrl?.trim() ? [...item.platforms] : [];
+}
+
+/**
+ * Returns true for app store / web landing pages (such as Google Play Store)
+ * that block hidden iframe downloads via X-Frame-Options and must be opened directly.
+ */
+export function isStoreLandingPageUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+    if (
+      host === 'play.google.com' ||
+      host.endsWith('.play.google.com') ||
+      host === 'apps.apple.com' ||
+      host === 'apps.microsoft.com' ||
+      host === 'snapcraft.io' ||
+      host === 'flathub.org'
+    ) {
+      return true;
+    }
+    if (host === 'f-droid.org' && !path.endsWith('.apk')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+

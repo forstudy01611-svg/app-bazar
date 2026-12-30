@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Search, X } from 'lucide-react';
+import { ArrowRight, ExternalLink, Globe, Search, X } from 'lucide-react';
 import { isSafeUrl } from '../lib/crypto';
 import { getCategoryDesc, getCategoryName, Language, TRANSLATIONS } from '../lib/i18n';
 import { AppPage, CategoryItem, SiteSettings, SoftwareItem } from '../types';
@@ -59,6 +59,7 @@ export function HomePage({
   const th = TRANSLATIONS[lang].hero;
   const tm = TRANSLATIONS[lang].home;
   const tn = TRANSLATIONS[lang].nav;
+  const tc = TRANSLATIONS[lang].content;
   const [query, setQuery] = useState('');
   const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
 
@@ -240,73 +241,141 @@ export function HomePage({
 
       {/* All Category Sections */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-14">
-        {sortedCategories.map((category) => {
-          const items = software.filter((sw) => sw.categoryId === category.id);
-          if (items.length === 0) return null;
-          const isExpanded = Boolean(expandedCats[category.id]);
-          const visibleItems = isExpanded ? items : items.slice(0, 10);
-          const hasMore = items.length > 10 && !isExpanded;
-
-          return (
-            <section
-              key={category.id}
-              id={`section-${category.slug}`}
-              className="scroll-mt-24"
-            >
-              <div className="flex items-end justify-between gap-4 mb-5">
-                <div>
-                  <h2 className="font-display text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 flex items-center gap-2.5">
-                    <CategoryIcon
-                      iconKey={category.iconKey}
-                      className="h-5 w-5 text-sky-600 dark:text-sky-400"
-                    />
-                    <span>{getCategoryName(category, lang)}</span>
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                    {getCategoryDesc(category, lang)}
-                  </p>
-                </div>
-
+        {software.length === 0 ? (
+          <section className="space-y-6">
+            <div>
+              <h2 className="font-display text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+                {lang === 'bn' ? 'সফটওয়্যার ক্যাটাগরি' : 'Software Categories'}
+              </h2>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {sortedCategories.map((category) => (
                 <button
+                  key={category.id}
                   type="button"
                   onClick={() => onNavigate({ view: 'category', categorySlug: category.slug })}
-                  className="inline-flex items-center gap-1 text-sm font-semibold text-sky-600 dark:text-sky-400 hover:text-sky-500 whitespace-nowrap shrink-0 transition-colors"
+                  className="text-left rounded-xl bg-white dark:bg-[#082644] border border-slate-200/90 dark:border-slate-800/90 p-5 hover:border-sky-500/50 transition-all hover:-translate-y-0.5 space-y-2"
                 >
-                  <span>{tm.viewAll}</span>
-                  <ArrowRight className="h-4 w-4" />
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400">
+                      <CategoryIcon iconKey={category.iconKey} className="h-5 w-5" />
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                    {getCategoryName(category, lang)}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
+                    {getCategoryDesc(category, lang)}
+                  </p>
                 </button>
-              </div>
+              ))}
+            </div>
+          </section>
+        ) : (
+          sortedCategories.map((category) => {
+            const items = software.filter((sw) => sw.categoryId === category.id);
+            if (items.length === 0) return null;
+            const isExpanded = Boolean(expandedCats[category.id]);
+            const visibleItems = isExpanded ? items : items.slice(0, 10);
+            const hasMore = items.length > 10 && !isExpanded;
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-                {visibleItems.map((item) => (
-                  <SoftwareCard
-                    key={item.id}
-                    item={item}
-                    lang={lang}
-                    isFavourite={favourites.includes(item.id)}
-                    onToggleFavourite={onToggleFavourite}
-                    onOpenDetail={(softwareId) => onNavigate({ view: 'detail', softwareId })}
-                    onDownloadClick={onDownloadClick}
-                  />
-                ))}
-              </div>
+            return (
+              <section
+                key={category.id}
+                id={`section-${category.slug}`}
+                className="scroll-mt-24"
+              >
+                <div className="flex items-end justify-between gap-4 mb-5">
+                  <div>
+                    <h2 className="font-display text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 flex items-center gap-2.5">
+                      <CategoryIcon
+                        iconKey={category.iconKey}
+                        className="h-5 w-5 text-sky-600 dark:text-sky-400"
+                      />
+                      <span>{getCategoryName(category, lang)}</span>
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                      {getCategoryDesc(category, lang)}
+                    </p>
+                  </div>
 
-              {hasMore && (
-                <div className="mt-6 text-center">
                   <button
                     type="button"
-                    onClick={() =>
-                      setExpandedCats((prev) => ({ ...prev, [category.id]: true }))
-                    }
-                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#082644] px-5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:border-sky-500 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
+                    onClick={() => onNavigate({ view: 'category', categorySlug: category.slug })}
+                    className="inline-flex items-center gap-1 text-sm font-semibold text-sky-600 dark:text-sky-400 hover:text-sky-500 whitespace-nowrap shrink-0 transition-colors"
                   >
-                    {tm.loadMore} ({items.length - 10} {tm.remaining})
+                    <span>{tm.viewAll}</span>
+                    <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
-              )}
-            </section>
-          );
-        })}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                  {visibleItems.map((item) => (
+                    <SoftwareCard
+                      key={item.id}
+                      item={item}
+                      lang={lang}
+                      isFavourite={favourites.includes(item.id)}
+                      onToggleFavourite={onToggleFavourite}
+                      onOpenDetail={(softwareId) => onNavigate({ view: 'detail', softwareId })}
+                      onDownloadClick={onDownloadClick}
+                    />
+                  ))}
+                </div>
+
+                {hasMore && (
+                  <div className="mt-6 text-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedCats((prev) => ({ ...prev, [category.id]: true }))
+                      }
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#082644] px-5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:border-sky-500 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
+                    >
+                      {tm.loadMore} ({items.length - 10} {tm.remaining})
+                    </button>
+                  </div>
+                )}
+              </section>
+            );
+          })
+        )}
+
+        {/* Webkino Showcase Banner */}
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#084070] via-[#072B4E] to-[#05192D] border border-sky-500/30 p-6 sm:p-8 shadow-xl shadow-slate-900/10 dark:shadow-black/30">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-sky-400/15 blur-2xl"
+          />
+          <div className="relative flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5 text-white">
+            <div className="flex items-start sm:items-center gap-4">
+              <div className="h-12 w-12 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0">
+                <Globe className="h-6 w-6 text-sky-400" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-display text-lg sm:text-xl font-bold text-white">
+                  {tc.visitWebkino}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-2xl">
+                  {lang === 'bn'
+                    ? 'আরও ওয়েব টুলস, আধুনিক টেমপ্লেট ও ওয়েব সার্ভিস দেখতে ঘুরে আসুন webkino.site থেকে।'
+                    : 'Explore more modern web tools, templates & web services at webkino.site.'}
+                </p>
+              </div>
+            </div>
+
+            <a
+              href="https://webkino.site"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm px-5 py-3 shrink-0 shadow-md shadow-sky-500/20 transition-colors"
+            >
+              <span>{tc.visitWebkino}</span>
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </div>
+        </section>
       </div>
     </div>
   );

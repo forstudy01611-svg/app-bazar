@@ -307,7 +307,9 @@ export function AdminDashboard({
       shortDescription: '',
       description: '',
       systemRequirements: '',
-      officialUrl: 'https://',
+      officialUrl: '',
+      directDownloadUrl: '',
+      platformDownloadUrls: {},
       iconUrl: '',
       developer: '',
       license: 'Open Source',
@@ -321,22 +323,39 @@ export function AdminDashboard({
   const handleSaveSoftware = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingSw || !editingSw.name.trim()) return;
-    const isExisting = state.software.some((s) => s.id === editingSw.id);
+    const cleanedPlatformUrls: Partial<Record<Platform, string>> = {};
+    for (const plat of editingSw.platforms) {
+      const val = editingSw.platformDownloadUrls?.[plat]?.trim();
+      if (val) cleanedPlatformUrls[plat] = val;
+    }
+    const firstPlatformUrl = Object.values(cleanedPlatformUrls)[0] || '';
+    const finalizedSw: SoftwareItem = {
+      ...editingSw,
+      platformDownloadUrls:
+        Object.keys(cleanedPlatformUrls).length > 0 ? cleanedPlatformUrls : undefined,
+      directDownloadUrl: firstPlatformUrl || editingSw.directDownloadUrl?.trim() || undefined,
+    };
+    const isExisting = state.software.some((s) => s.id === finalizedSw.id);
     onUpdateState((prev) => {
-      const exists = prev.software.some((s) => s.id === editingSw.id);
+      const exists = prev.software.some((s) => s.id === finalizedSw.id);
       return {
         ...prev,
         software: exists
-          ? prev.software.map((s) => (s.id === editingSw.id ? editingSw : s))
-          : [editingSw, ...prev.software],
+          ? prev.software.map((s) => (s.id === finalizedSw.id ? finalizedSw : s))
+          : [finalizedSw, ...prev.software],
       };
     });
     logSubAdminAction(
       isExisting ? 'Edited Software' : 'Added Software',
-      `${editingSw.name} (${editingSw.platforms.join(', ')})`
+      `${finalizedSw.name} (${finalizedSw.platforms.join(', ')})`
     );
+    void fetch('/api/software', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(finalizedSw),
+    }).catch(() => {});
     if (auth.currentUser) {
-      void upsertSoftwareToFirestore(editingSw);
+      void upsertSoftwareToFirestore(finalizedSw);
     }
     setSwFormOpen(false);
     setEditingSw(null);
@@ -359,14 +378,18 @@ export function AdminDashboard({
     setLogoDrafts((prev) => {
       const next = { ...prev };
       state.software.forEach((s) => {
-        if (!next[s.id]?.trim() && s.officialUrl) {
+        const candidateUrl =
+          s.officialUrl ||
+          s.directDownloadUrl ||
+          (s.platformDownloadUrls ? Object.values(s.platformDownloadUrls).find(Boolean) : '');
+        if (!next[s.id]?.trim() && candidateUrl) {
           try {
-            const host = new URL(s.officialUrl).hostname;
+            const host = new URL(candidateUrl).hostname;
             if (host) {
               next[s.id] = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`;
             }
           } catch {
-            // ignore invalid official URL
+            // ignore invalid URL
           }
         }
       });
@@ -396,8 +419,19 @@ export function AdminDashboard({
         return updated;
       }),
     }));
-    if (auth.currentUser && changedItems.length > 0) {
-      void Promise.all(changedItems.map((item) => upsertSoftwareToFirestore(item)));
+    if (changedItems.length > 0) {
+      void Promise.all(
+        changedItems.map((item) =>
+          fetch('/api/software', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(item),
+          }).catch(() => {})
+        )
+      );
+      if (auth.currentUser) {
+        void Promise.all(changedItems.map((item) => upsertSoftwareToFirestore(item)));
+      }
     }
     setLogoSavedMsg(true);
     setTimeout(() => {
@@ -440,6 +474,11 @@ export function AdminDashboard({
       isExisting ? 'Edited Category' : 'Added Category',
       finalized.name
     );
+    void fetch('/api/categories', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(finalized),
+    }).catch(() => {});
     if (auth.currentUser) {
       void upsertCategoryToFirestore(finalized);
     }
@@ -477,6 +516,11 @@ export function AdminDashboard({
       };
     });
     logSubAdminAction('Updated Page Content', editingContent.title);
+    void fetch('/api/content', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editingContent),
+    }).catch(() => {});
     if (auth.currentUser) {
       void upsertContentToFirestore(editingContent);
     }
@@ -490,6 +534,11 @@ export function AdminDashboard({
     if (!isEditingSettings) return;
     onUpdateState((prev) => ({ ...prev, settings: settingsDraft }));
     logSubAdminAction('Updated Settings', settingsDraft.brandName);
+    void fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settingsDraft),
+    }).catch(() => {});
     if (auth.currentUser) {
       void saveSettingsToFirestore(settingsDraft);
     }
@@ -856,6 +905,7 @@ export function AdminDashboard({
       ...prev,
       users: prev.users.filter((u) => u.id !== target.id),
     }));
+    void fetch(`/api/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' }).catch(() => {});
     logSubAdminAction('Deleted User', `${target.name} (@${target.loginId})`);
     setDeletingUserTarget(null);
   };
@@ -1431,7 +1481,17 @@ export function AdminDashboard({
                           <button
                             type="button"
                             onClick={() => {
-                              setEditingSw(item);
+                              const initialUrls: Partial<Record<Platform, string>> = {
+                                ...(item.platformDownloadUrls || {}),
+                              };
+                              if (
+                                Object.keys(initialUrls).length === 0 &&
+                                item.directDownloadUrl &&
+                                item.platforms.length === 1
+                              ) {
+                                initialUrls[item.platforms[0]] = item.directDownloadUrl;
+                              }
+                              setEditingSw({ ...item, platformDownloadUrls: initialUrls });
                               setSwFormOpen(true);
                             }}
                             aria-label={`Edit ${item.name}`}
@@ -1447,6 +1507,9 @@ export function AdminDashboard({
                                 software: prev.software.filter((s) => s.id !== item.id),
                               }));
                               logSubAdminAction('Deleted Software', item.name);
+                              void fetch(`/api/software/${encodeURIComponent(item.id)}`, {
+                                method: 'DELETE',
+                              }).catch(() => {});
                               if (auth.currentUser) {
                                 void deleteSoftwareFromFirestore(item.id);
                               }
@@ -1688,22 +1751,37 @@ export function AdminDashboard({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 text-xs">
-                    <span className="font-semibold text-slate-600 dark:text-slate-300">Platforms:</span>
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">
+                      {lang === 'bn' ? 'প্ল্যাটফর্ম:' : 'Platforms:'}
+                    </span>
                     {ALL_PLATFORMS.map((plat) => {
                       const active = editingSw.platforms.includes(plat);
                       return (
-                        <label key={plat} className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <label
+                          key={plat}
+                          className={`inline-flex items-center gap-1.5 cursor-pointer rounded-lg border px-2.5 py-1.5 transition-colors ${
+                            active
+                              ? 'border-sky-500 bg-sky-500/12 text-sky-600 dark:text-sky-300 font-semibold'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
                           <input
                             type="checkbox"
                             checked={active}
-                            onChange={() =>
+                            onChange={() => {
+                              const nextPlatforms = active
+                                ? editingSw.platforms.filter((p) => p !== plat)
+                                : [...editingSw.platforms, plat];
+                              const nextUrls = { ...(editingSw.platformDownloadUrls || {}) };
+                              if (active) {
+                                delete nextUrls[plat];
+                              }
                               setEditingSw({
                                 ...editingSw,
-                                platforms: active
-                                  ? editingSw.platforms.filter((p) => p !== plat)
-                                  : [...editingSw.platforms, plat],
-                              })
-                            }
+                                platforms: nextPlatforms,
+                                platformDownloadUrls: nextUrls,
+                              });
+                            }}
                           />
                           <span>{plat}</span>
                         </label>
@@ -1715,25 +1793,64 @@ export function AdminDashboard({
                         checked={editingSw.isNew}
                         onChange={(e) => setEditingSw({ ...editingSw, isNew: e.target.checked })}
                       />
-                      <span>Mark as New</span>
+                      <span>{lang === 'bn' ? 'নতুন হিসেবে চিহ্নিত করুন' : 'Mark as New'}</span>
                     </label>
                   </div>
 
-                  <input
-                    type="url"
-                    required
-                    placeholder="Official Website URL (https://...)"
-                    value={editingSw.officialUrl}
-                    onChange={(e) => setEditingSw({ ...editingSw, officialUrl: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#05192D] px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="url"
-                    placeholder="Direct Download File URL (optional — downloads right from App Bazar)"
-                    value={editingSw.directDownloadUrl || ''}
-                    onChange={(e) => setEditingSw({ ...editingSw, directDownloadUrl: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#05192D] px-3 py-2 text-sm"
-                  />
+                  {/* Separate Download Link Box for each ticked platform */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-[#05192D]/60 p-3.5 space-y-2.5">
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      {lang === 'bn'
+                        ? 'সিলেক্ট করা প্ল্যাটফর্মের ডাউনলোড লিংক (প্রতিটির জন্য আলাদা লিংক দিন):'
+                        : 'Download Links per Selected Platform:'}
+                    </p>
+                    {editingSw.platforms.length === 0 ? (
+                      <p className="text-xs text-amber-600 dark:text-amber-400">
+                        {lang === 'bn'
+                          ? 'ডাউনলোড লিংক যোগ করতে কমপক্ষে একটি প্ল্যাটফর্ম (Windows / Android / Mac / Linux) টিক দিন।'
+                          : 'Tick at least one platform above to add its download link.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {ALL_PLATFORMS.filter((plat) => editingSw.platforms.includes(plat)).map(
+                          (plat) => (
+                            <div key={`dl-box-${plat}`} className="space-y-1">
+                              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                {plat} {lang === 'bn' ? 'ডাউনলোড লিংক' : 'Download Link'}
+                              </label>
+                              <input
+                                type="url"
+                                placeholder={
+                                  plat === 'Android'
+                                    ? 'Direct .apk URL (or Play Store URL)'
+                                    : `${plat} direct download URL (https://...)`
+                                }
+                                value={editingSw.platformDownloadUrls?.[plat] || ''}
+                                onChange={(e) =>
+                                  setEditingSw({
+                                    ...editingSw,
+                                    platformDownloadUrls: {
+                                      ...(editingSw.platformDownloadUrls || {}),
+                                      [plat]: e.target.value,
+                                    },
+                                  })
+                                }
+                                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#05192D] px-3 py-2 text-sm"
+                              />
+                              {plat === 'Android' && (
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {lang === 'bn'
+                                    ? 'টিপস: সরাসরি .apk লিংক দিলে আমাদের ওয়েবসাইট থেকেই ডাউনলোড শুরু হবে। Play Store লিংক দিলে Google Play Store ওপেন হবে।'
+                                    : 'Tip: Direct .apk links start downloading inside our site. Play Store links open the Play Store app/page.'}
+                                </p>
+                              )}
+                            </div>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex items-center gap-2.5">
                     <SoftwareIcon
                       key={editingSw.iconUrl || editingSw.id}
@@ -1886,6 +2003,9 @@ export function AdminDashboard({
                           categories: prev.categories.filter((c) => c.id !== cat.id),
                         }));
                         logSubAdminAction('Deleted Category', cat.name);
+                        void fetch(`/api/categories/${encodeURIComponent(cat.id)}`, {
+                          method: 'DELETE',
+                        }).catch(() => {});
                         if (auth.currentUser) {
                           void deleteCategoryFromFirestore(cat.id);
                         }
@@ -2007,6 +2127,9 @@ export function AdminDashboard({
                             content: prev.content.filter((c) => c.id !== entry.id),
                           }));
                           logSubAdminAction('Deleted Page Content', entry.title);
+                          void fetch(`/api/content/${encodeURIComponent(entry.id)}`, {
+                            method: 'DELETE',
+                          }).catch(() => {});
                           if (auth.currentUser) {
                             void deleteContentFromFirestore(entry.id);
                           }
@@ -2588,6 +2711,11 @@ export function AdminDashboard({
                                         nextBlocked ? 'Blocked User' : 'Unblocked User',
                                         `${u.name} (@${u.loginId})`
                                       );
+                                      void fetch(`/api/users/${encodeURIComponent(u.id)}/block`, {
+                                        method: 'PATCH',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ blocked: nextBlocked }),
+                                      }).catch(() => {});
                                       if (auth.currentUser) {
                                         void toggleUserBlockedInFirestore(u.id, nextBlocked);
                                       }
@@ -2886,6 +3014,11 @@ export function AdminDashboard({
                                   m.id === msg.id ? { ...m, status: 'read' } : m
                                 ),
                               }));
+                              void fetch(`/api/contact/${encodeURIComponent(msg.id)}`, {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ status: 'read' }),
+                              }).catch(() => {});
                               if (auth.currentUser) {
                                 void updateMessageStatusInFirestore(msg.id, 'read');
                               }
@@ -3018,6 +3151,11 @@ export function AdminDashboard({
                             ),
                           }));
                           logSubAdminAction('Approved Software Request', req.softwareName);
+                          void fetch(`/api/requests/${encodeURIComponent(req.id)}`, {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ status: 'approved' }),
+                          }).catch(() => {});
                           if (auth.currentUser) {
                             void updateRequestStatusInFirestore(req.id, 'approved');
                           }
@@ -3036,6 +3174,11 @@ export function AdminDashboard({
                             ),
                           }));
                           logSubAdminAction('Declined Software Request', req.softwareName);
+                          void fetch(`/api/requests/${encodeURIComponent(req.id)}`, {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ status: 'declined' }),
+                          }).catch(() => {});
                           if (auth.currentUser) {
                             void updateRequestStatusInFirestore(req.id, 'declined');
                           }
@@ -3392,7 +3535,7 @@ export function AdminDashboard({
                         required
                         value={newLoginId}
                         onChange={(e) => setNewLoginId(e.target.value)}
-                        placeholder="sazzad"
+                        placeholder="Admin ID"
                         className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#05192D] px-3.5 py-2.5 text-sm"
                       />
                     </div>

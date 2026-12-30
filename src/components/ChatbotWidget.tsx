@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, MessageCircle, Send, X } from 'lucide-react';
 import { ChatMessage, detectPlatform, runChatbotQuery } from '../lib/chatbot';
+import { detectVisitorDevice } from '../lib/crypto';
 import { getCategoryName, Language, TRANSLATIONS } from '../lib/i18n';
 import { AppPage, CategoryItem, Platform, SiteSettings, SoftwareItem } from '../types';
 import { WhatsAppOfficialIcon } from './Footer';
@@ -26,13 +27,16 @@ export function ChatbotWidget({
   onMissingAppDetected,
 }: ChatbotWidgetProps) {
   const t = TRANSLATIONS[lang].chatbot;
+  const bnBot = TRANSLATIONS.bn.chatbot;
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const welcomeText =
-    lang === 'bn' || settings.chatbotWelcome === 'What kind of software do you need?'
-      ? t.welcome
-      : settings.chatbotWelcome || t.welcome;
+  const isEnglishDefaultWelcome =
+    !settings.chatbotWelcome ||
+    settings.chatbotWelcome === 'What kind of software do you need?' ||
+    settings.chatbotWelcome ===
+      'Hi! Tell me what work you need software for, or your PC/phone specs, and I will guide you.';
+  const welcomeText = isEnglishDefaultWelcome ? bnBot.welcome : settings.chatbotWelcome;
 
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
@@ -63,6 +67,10 @@ export function ChatbotWidget({
     if (!clean || isTyping) return;
 
     const lastBot = [...messages].reverse().find((m) => m.sender === 'bot');
+    const lastRecBot = [...messages]
+      .reverse()
+      .find((m) => m.sender === 'bot' && m.recommendations && m.recommendations.length > 0);
+    const visitorDevice = detectVisitorDevice();
     const typedPlatform = explicitPlatform ?? detectPlatform(clean);
     const isShortPlatformReply =
       !explicitPlatform &&
@@ -80,7 +88,7 @@ export function ChatbotWidget({
       text: explicitPlatform ? `${explicitPlatform}` : clean,
     };
 
-    const nextHistory = [...messages, userMsg].slice(-8).map((m) => ({
+    const nextHistory = [...messages, userMsg].slice(-10).map((m) => ({
       sender: m.sender,
       text: m.text,
     }));
@@ -95,8 +103,14 @@ export function ChatbotWidget({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: queryToRun,
-          lang,
+          lang: 'bn',
+          visitorDevice,
           history: nextHistory,
+          categories: categories.map((c) => ({
+            id: c.id,
+            name: c.name,
+            bnName: getCategoryName(c, 'bn'),
+          })),
           softwareCatalog: software.map((s) => ({
             id: s.id,
             name: s.name,
@@ -118,7 +132,9 @@ export function ChatbotWidget({
           reply?: string;
           recommendedAppIds?: string[];
           notInCatalogApps?: string[];
+          suggestedCategoryIds?: string[];
           askForSimilar?: boolean;
+          suggestedFollowUps?: string[];
         };
 
         const recs = (data.recommendedAppIds || [])
@@ -129,6 +145,10 @@ export function ChatbotWidget({
             reason: `${s.version} · ${s.architecture} · ${s.platforms.join(', ')}`,
           }));
 
+        const quickCats = (data.suggestedCategoryIds || [])
+          .map((id) => categories.find((c) => c.id === id))
+          .filter((c): c is CategoryItem => Boolean(c));
+
         const missingApps = (data.notInCatalogApps || []).filter((a) => a.trim().length > 1);
         if (missingApps.length > 0 && onMissingAppDetected) {
           const plat = typedPlatform || 'Cross-Platform';
@@ -137,12 +157,21 @@ export function ChatbotWidget({
           });
         }
 
+        const followUps =
+          data.suggestedFollowUps && data.suggestedFollowUps.length > 0
+            ? data.suggestedFollowUps
+            : data.askForSimilar
+              ? ['একই ধরনের আরও অ্যাপ দেখাও', 'বিস্তারিত বলো']
+              : undefined;
+
         const aiMsg: ChatMessage = {
           id: `bot-${Date.now()}`,
           sender: 'bot',
-          text: data.reply || t.welcome,
+          text: data.reply || bnBot.welcome,
           recommendations: recs,
           notInCatalogApps: missingApps,
+          quickCategories: quickCats.length > 0 ? quickCats : undefined,
+          suggestedFollowUps: followUps,
         };
         setMessages((prev) => [...prev, aiMsg]);
         setIsTyping(false);
@@ -157,7 +186,12 @@ export function ChatbotWidget({
       software,
       categories,
       explicitPlatform ?? (isShortPlatformReply ? typedPlatform : null),
-      lang
+      'bn',
+      {
+        visitorDevice,
+        history: nextHistory,
+        lastRecommendations: lastRecBot?.recommendations?.map((r) => r.software),
+      }
     );
 
     if (fallbackReply.notInCatalogApps && fallbackReply.notInCatalogApps.length > 0 && onMissingAppDetected) {
@@ -276,10 +310,26 @@ export function ChatbotWidget({
                       <button
                         key={cat.id}
                         type="button"
-                        onClick={() => void sendQuery(getCategoryName(cat, lang))}
+                        onClick={() => void sendQuery(getCategoryName(cat, 'bn'))}
                         className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#05192D] hover:border-sky-500 text-xs font-medium text-slate-700 dark:text-slate-300 px-2.5 py-1.5 transition-colors"
                       >
-                        {getCategoryName(cat, lang)}
+                        {getCategoryName(cat, 'bn')}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Smart conversational follow-up suggestions */}
+                {msg.suggestedFollowUps && msg.suggestedFollowUps.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {msg.suggestedFollowUps.map((promptText) => (
+                      <button
+                        key={promptText}
+                        type="button"
+                        onClick={() => void sendQuery(promptText)}
+                        className="rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-xs font-medium text-sky-700 dark:text-sky-300 px-2.5 py-1.5 transition-colors"
+                      >
+                        {promptText}
                       </button>
                     ))}
                   </div>

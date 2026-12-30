@@ -1,3 +1,17 @@
+import { getApp, getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged as firebaseOnAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User as FirebaseUser,
+  type UserCredential,
+} from 'firebase/auth';
 import {
   AdminNotification,
   CategoryItem,
@@ -10,15 +24,26 @@ import {
   UserAccount,
 } from '../types';
 
-// Firebase is intentionally disabled. App Bazar runs in local-only mode.
-export const FIREBASE_ENABLED = false;
+// User-provided Firebase SDK configuration (connected for Authentication only)
+const firebaseConfig = {
+  apiKey: 'AIzaSyBQNyJWDfF40Aven3Ed6ps9MNE2ka9d9rY',
+  authDomain: 'app-bazar-d25b5.firebaseapp.com',
+  projectId: 'app-bazar-d25b5',
+  storageBucket: 'app-bazar-d25b5.firebasestorage.app',
+  messagingSenderId: '184755772737',
+  appId: '1:184755772737:web:5cb9d713ba484933fd95c0',
+};
+
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+export const FIREBASE_ENABLED = true;
+export const FIRESTORE_ENABLED = false;
 export const BOOTSTRAPPED_ADMIN_EMAIL = '';
 
 export const db = null;
-export const auth: { currentUser: { uid: string; email?: string | null; emailVerified?: boolean; displayName?: string | null } | null } = {
-  currentUser: null,
-};
-export const googleAuthProvider = null;
+export const auth = getAuth(app);
+export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -54,19 +79,71 @@ export function handleFirestoreError(
   throw error instanceof Error ? error : new Error(String(error));
 }
 
-export const signInWithGooglePopup = async (): Promise<never> => {
-  throw new Error('Firebase authentication is disabled.');
+export const signInWithGooglePopup = async (): Promise<UserCredential> => {
+  return signInWithPopup(auth, googleAuthProvider);
 };
 
-export const signOutFirebase = async (): Promise<void> => {};
+export const signInWithEmailPasswordFirebase = async (
+  email: string,
+  password: string
+): Promise<UserCredential> => {
+  return signInWithEmailAndPassword(auth, email, password);
+};
+
+export const signUpWithEmailPasswordFirebase = async (
+  email: string,
+  password: string,
+  displayName: string
+): Promise<UserCredential> => {
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  if (displayName.trim()) {
+    await updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => {});
+  }
+  return cred;
+};
+
+export const signOutFirebase = async (): Promise<void> => {
+  await signOut(auth);
+};
+
+export const deleteCurrentFirebaseUser = async (): Promise<void> => {
+  if (auth.currentUser) {
+    await deleteUser(auth.currentUser);
+  }
+};
 
 export function onAuthStateChanged(
-  _auth: unknown,
-  _callback: (user: { uid: string; email?: string | null; emailVerified?: boolean; displayName?: string | null } | null) => void
+  authInstance: typeof auth,
+  callback: (user: FirebaseUser | null) => void
 ): () => void {
-  return () => {};
+  return firebaseOnAuthStateChanged(authInstance, callback);
 }
 
+export async function syncUserProfileOnAuth(fbUser: FirebaseUser): Promise<UserAccount> {
+  const email = (fbUser.email || '').trim().toLowerCase();
+  const fallbackName = email ? email.split('@')[0] : 'User';
+  const name = (fbUser.displayName || '').trim() || fallbackName;
+  const isGoogle = fbUser.providerData.some((p) => p?.providerId === 'google.com');
+
+  return {
+    id: fbUser.uid,
+    loginId: email || fbUser.uid,
+    email: email || `${fbUser.uid}@firebase.local`,
+    name,
+    role: 'customer',
+    blocked: false,
+    mustChangePassword: false,
+    passwordHash: '',
+    passwordSalt: '',
+    favourites: [],
+    createdAt: fbUser.metadata?.creationTime
+      ? new Date(fbUser.metadata.creationTime).toISOString()
+      : new Date().toISOString(),
+    authProvider: isGoogle ? 'google' : 'password',
+  };
+}
+
+// --- Firestore helpers remain safe no-ops (Auth-only integration) ---
 export interface FirestorePublicCatalog {
   categories: CategoryItem[];
   software: SoftwareItem[];
@@ -97,10 +174,6 @@ export async function incrementDownloadCountInFirestore(
   _softwareId: string,
   _expectedNextCount: number
 ): Promise<void> {}
-
-export async function syncUserProfileOnAuth(_fbUser: unknown): Promise<UserAccount> {
-  throw new Error('Firebase authentication is disabled.');
-}
 
 export async function updateUserProfileNameInFirestore(_uid: string, _name: string): Promise<void> {}
 export async function updateUserFavouritesInFirestore(_uid: string, _favourites: string[]): Promise<void> {}

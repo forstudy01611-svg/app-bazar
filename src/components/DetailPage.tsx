@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Copy,
@@ -7,9 +8,16 @@ import {
   Heart,
   ShieldCheck,
 } from 'lucide-react';
-import { formatCount, formatDate, sanitizeExternalUrl } from '../lib/crypto';
+import {
+  detectVisitorDevice,
+  formatCount,
+  formatDate,
+  getAvailableDownloadPlatforms,
+  getDownloadUrlForPlatform,
+  sanitizeExternalUrl,
+} from '../lib/crypto';
 import { getCategoryName, Language, TRANSLATIONS } from '../lib/i18n';
-import { AppPage, CategoryItem, SoftwareItem } from '../types';
+import { AppPage, CategoryItem, Platform, SoftwareItem } from '../types';
 import { SoftwareCard } from './SoftwareCard';
 import { SoftwareIcon } from './SoftwareIcon';
 
@@ -20,7 +28,7 @@ interface DetailPageProps {
   lang: Language;
   isFavourite: boolean;
   onToggleFavourite: (id: string) => void;
-  onDownloadClick: (item: SoftwareItem) => void;
+  onDownloadClick: (item: SoftwareItem, targetPlatform?: Platform) => void;
   onNavigate: (page: AppPage) => void;
 }
 
@@ -43,9 +51,23 @@ export function DetailPage({
     .slice(0, 4);
 
   const safeOfficialUrl = sanitizeExternalUrl(item.officialUrl);
+  const visitorDevice = detectVisitorDevice();
+  const availablePlatforms = getAvailableDownloadPlatforms(item);
+  const isCurrentDeviceSupported =
+    visitorDevice === 'Unknown' ||
+    (item.platforms.includes(visitorDevice as Platform) &&
+      Boolean(getDownloadUrlForPlatform(item, visitorDevice)));
+
+  const preferredDownloadUrl =
+    getDownloadUrlForPlatform(item, visitorDevice) ||
+    (availablePlatforms[0] ? getDownloadUrlForPlatform(item, availablePlatforms[0]) : '') ||
+    item.directDownloadUrl ||
+    (safeOfficialUrl !== '#' ? safeOfficialUrl : '');
 
   const handleCopyLink = () => {
-    const shareText = `${item.name} — Official download: ${safeOfficialUrl}`;
+    const fallbackUrl = typeof window !== 'undefined' ? window.location.href : '';
+    const linkToCopy = preferredDownloadUrl || fallbackUrl;
+    const shareText = `${item.name} — ${linkToCopy}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(shareText).catch(() => {});
     }
@@ -137,14 +159,80 @@ export function DetailPage({
         {/* Sticky action panel */}
         <aside className="lg:col-span-4 lg:sticky lg:top-24 rounded-2xl bg-white dark:bg-[#082644] border border-slate-200 dark:border-slate-800 p-6 space-y-5">
           <div className="space-y-3">
+            {!isCurrentDeviceSupported && (
+              <div className="flex items-start gap-2 rounded-xl bg-amber-500/12 border border-amber-500/35 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+                <div>
+                  <p>
+                    {td.notForThisDevice} ({visitorDevice})।
+                  </p>
+                  {(availablePlatforms.length > 0 || item.platforms.length > 0) && (
+                    <p className="mt-0.5 text-[11px] opacity-90">
+                      {td.availableForLabel}{' '}
+                      {(availablePlatforms.length > 0 ? availablePlatforms : item.platforms).join(', ')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
+              disabled={visitorDevice === 'Android' && !isCurrentDeviceSupported}
               onClick={() => onDownloadClick(item)}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-500 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 font-semibold text-sm py-3.5 px-4 transition-colors"
+              className={`w-full inline-flex items-center justify-center gap-2 rounded-xl font-semibold text-sm py-3.5 px-4 transition-colors ${
+                visitorDevice === 'Android' && !isCurrentDeviceSupported
+                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                  : 'bg-sky-600 hover:bg-sky-500 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950'
+              }`}
             >
               <Download className="h-4 w-4" />
-              <span>{td.downloadNow}</span>
+              <span>
+                {visitorDevice === 'Android' && !isCurrentDeviceSupported
+                  ? lang === 'bn'
+                    ? 'Android ভার্সন নেই'
+                    : 'Android Version Unavailable'
+                  : td.downloadNow}
+              </span>
             </button>
+
+            {item.platforms.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {item.platforms.map((plat) => {
+                  const hasUrl = Boolean(getDownloadUrlForPlatform(item, plat));
+                  const lockedOnAndroid = visitorDevice === 'Android' && plat !== 'Android';
+                  return (
+                    <button
+                      key={plat}
+                      type="button"
+                      disabled={lockedOnAndroid}
+                      onClick={() => onDownloadClick(item, plat)}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold py-2 px-2.5 transition-colors ${
+                        lockedOnAndroid
+                          ? 'border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-600 bg-slate-100/60 dark:bg-slate-900/40 cursor-not-allowed opacity-60'
+                          : hasUrl
+                            ? 'border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 hover:border-amber-400/50'
+                      }`}
+                    >
+                      <Download className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {plat}
+                        {lockedOnAndroid
+                          ? lang === 'bn'
+                            ? ' (লক)'
+                            : ' (Locked)'
+                          : !hasUrl
+                            ? lang === 'bn'
+                              ? ' (নেই)'
+                              : ' (N/A)'
+                            : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <button

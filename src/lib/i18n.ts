@@ -1,6 +1,6 @@
 export type Language = 'en' | 'bn';
 
-const LANG_KEY = 'app_bazar_lang';
+const LANG_KEY = 'app_bazar_lang_v2';
 
 export function loadLanguage(): Language {
   try {
@@ -9,7 +9,7 @@ export function loadLanguage(): Language {
   } catch {
     // ignore
   }
-  return 'en';
+  return 'bn';
 }
 
 export function saveLanguage(lang: Language): void {
@@ -159,6 +159,9 @@ export const TRANSLATIONS = {
       related: 'Related in',
       notFound: 'Software not found',
       returnHome: 'Return Home',
+      downloadFor: 'Download for',
+      notForThisDevice: 'This software is not available for your device',
+      availableForLabel: 'Available for:',
     },
     content: {
       ebooksTitle: 'Free E-books',
@@ -410,6 +413,9 @@ export const TRANSLATIONS = {
       related: 'এই ক্যাটাগরির আরও সফটওয়্যার:',
       notFound: 'সফটওয়্যারটি পাওয়া যায়নি',
       returnHome: 'হোমে ফিরুন',
+      downloadFor: 'ডাউনলোড:',
+      notForThisDevice: 'এটি আপনার এই ডিভাইসের জন্য নেই',
+      availableForLabel: 'উপলব্ধ ডিভাইস:',
     },
     content: {
       ebooksTitle: 'ফ্রি ই-বুক',

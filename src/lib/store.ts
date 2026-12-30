@@ -7,7 +7,6 @@ import {
   SEED_SETTINGS,
   SEED_SOFTWARE,
 } from '../data/seedData';
-import { OFFICIAL_DOWNLOADS } from '../data/officialDownloads';
 import {
   AdminNotification,
   CategoryItem,
@@ -27,9 +26,11 @@ const STORAGE_KEY = 'app_bazar_state_v1';
 const THEME_KEY = 'app_bazar_theme';
 const SESSION_KEY = 'app_bazar_session_uid';
 const NATURAL_STATS_KEY = 'app_bazar_natural_stats_v1';
+const ADMIN_CRED_VERSION_KEY = 'app_bazar_admin_cred_v2';
+const CLEAR_SEED_SOFTWARE_KEY = 'app_bazar_clear_seed_sw_v1';
 
-export const ADMIN_LOGIN_ID = 'sazzad';
-export const ADMIN_EMAIL = 'sazzad@appbazar.local';
+export const ADMIN_LOGIN_ID = 'sazzad420';
+export const ADMIN_EMAIL = 'sazzad420@appbazar.local';
 
 export interface AppDataState {
   categories: CategoryItem[];
@@ -48,7 +49,7 @@ export interface AppDataState {
 export async function createInitialState(): Promise<AppDataState> {
   // Hash default admin credentials with a fresh random salt at initialization
   const adminSalt = randomSalt();
-  const adminHash = await hashPassword('sazzad123', adminSalt);
+  const adminHash = await hashPassword('sazzad&luban0022', adminSalt);
 
   const users: UserAccount[] = [
     {
@@ -70,6 +71,8 @@ export async function createInitialState(): Promise<AppDataState> {
 
   try {
     localStorage.setItem(NATURAL_STATS_KEY, '1');
+    localStorage.setItem(ADMIN_CRED_VERSION_KEY, '1');
+    localStorage.setItem(CLEAR_SEED_SOFTWARE_KEY, '1');
   } catch {
     // ignore
   }
@@ -97,50 +100,52 @@ export async function loadAppState(): Promise<AppDataState> {
       if (parsed && Array.isArray(parsed.software) && Array.isArray(parsed.categories)) {
         let upgraded = false;
         const needsNaturalReset = localStorage.getItem(NATURAL_STATS_KEY) !== '1';
+        const needsAdminCredMigration = localStorage.getItem(ADMIN_CRED_VERSION_KEY) !== '1';
+        const needsSeedSoftwareClear = localStorage.getItem(CLEAR_SEED_SOFTWARE_KEY) !== '1';
 
-        const patchedSoftware = parsed.software.map((item) => {
-          const official = OFFICIAL_DOWNLOADS[item.id];
-          const needsUrl = official && (!item.directDownloadUrl || !item.directDownloadUrl.trim());
-          const needsVersion = official && (!item.version || /placeholder/i.test(item.version));
-          const needsSize = official && (!item.size || /placeholder|varies by os/i.test(item.size));
-          const resetClicks = needsNaturalReset && item.downloadCount !== 0;
-
-          if (!needsUrl && !needsVersion && !needsSize && !resetClicks) return item;
+        let patchedSoftware = parsed.software;
+        if (needsSeedSoftwareClear) {
           upgraded = true;
-          return {
-            ...item,
-            directDownloadUrl: needsUrl && official ? official.url : item.directDownloadUrl,
-            version: needsVersion && official ? official.version : item.version,
-            size: needsSize && official ? official.size : item.size,
-            downloadCount: needsNaturalReset ? 0 : item.downloadCount,
-          };
-        });
+          patchedSoftware = [];
+          localStorage.setItem(CLEAR_SEED_SOFTWARE_KEY, '1');
+        } else if (needsNaturalReset) {
+          patchedSoftware = parsed.software.map((item) => {
+            if (item.downloadCount === 0) return item;
+            upgraded = true;
+            return { ...item, downloadCount: 0 };
+          });
+        }
 
         let patchedUsers = parsed.users || [];
+        if (needsSeedSoftwareClear) {
+          patchedUsers = patchedUsers.map((u) => ({ ...u, favourites: [] }));
+        }
         let patchedMessages = parsed.messages || [];
         let patchedRequests = parsed.requests || [];
-        let patchedDownloads = parsed.downloads || [];
+        let patchedDownloads = needsSeedSoftwareClear ? [] : parsed.downloads || [];
 
-        if (needsNaturalReset) {
+        if (needsNaturalReset || needsAdminCredMigration) {
           upgraded = true;
           const adminSalt = randomSalt();
-          const adminHash = await hashPassword('sazzad123', adminSalt);
+          const adminHash = await hashPassword('sazzad&luban0022', adminSalt);
 
-          patchedUsers = patchedUsers
-            .filter((u) => u.id !== 'usr-demo-customer')
-            .map((u) =>
-              u.id === 'usr-admin-default' || u.role === 'admin'
-                ? {
-                    ...u,
-                    loginId: ADMIN_LOGIN_ID,
-                    email: ADMIN_EMAIL,
-                    name: 'Sazzad',
-                    passwordHash: adminHash,
-                    passwordSalt: adminSalt,
-                    favourites: [],
-                  }
-                : u
-            );
+          patchedUsers = (needsNaturalReset
+            ? patchedUsers.filter((u) => u.id !== 'usr-demo-customer')
+            : patchedUsers
+          ).map((u) =>
+            u.id === 'usr-admin-default' || u.isPrimaryAdmin || (needsNaturalReset && u.role === 'admin')
+              ? {
+                  ...u,
+                  loginId: ADMIN_LOGIN_ID,
+                  email: ADMIN_EMAIL,
+                  name: 'Sazzad',
+                  isPrimaryAdmin: true,
+                  passwordHash: adminHash,
+                  passwordSalt: adminSalt,
+                  favourites: needsNaturalReset ? [] : u.favourites,
+                }
+              : u
+          );
 
           if (!patchedUsers.some((u) => u.role === 'admin')) {
             patchedUsers.unshift({
@@ -149,6 +154,7 @@ export async function loadAppState(): Promise<AppDataState> {
               email: ADMIN_EMAIL,
               name: 'Sazzad',
               role: 'admin',
+              isPrimaryAdmin: true,
               blocked: false,
               mustChangePassword: false,
               passwordHash: adminHash,
@@ -159,14 +165,17 @@ export async function loadAppState(): Promise<AppDataState> {
             });
           }
 
-          patchedMessages = [];
-          patchedRequests = [];
-          patchedDownloads = [];
+          if (needsNaturalReset) {
+            patchedMessages = [];
+            patchedRequests = [];
+            patchedDownloads = [];
 
-          if (localStorage.getItem(SESSION_KEY) === 'usr-demo-customer') {
-            localStorage.removeItem(SESSION_KEY);
+            if (localStorage.getItem(SESSION_KEY) === 'usr-demo-customer') {
+              localStorage.removeItem(SESSION_KEY);
+            }
+            localStorage.setItem(NATURAL_STATS_KEY, '1');
           }
-          localStorage.setItem(NATURAL_STATS_KEY, '1');
+          localStorage.setItem(ADMIN_CRED_VERSION_KEY, '1');
         }
 
         const needsLogo = !parsed.settings?.logoUrl || !parsed.settings.logoUrl.trim();
