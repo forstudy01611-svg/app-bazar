@@ -1,5 +1,6 @@
 import { CheckCircle2, Database, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { apiFetch } from '../lib/api';
 
 interface HealthInfo {
   firebase?: { authOnly?: boolean; configured?: boolean };
@@ -12,7 +13,7 @@ export function SetupGuideView({ compact = false }: { compact?: boolean }) {
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/health')
+    apiFetch('/api/health')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data) setHealth(data);
@@ -24,7 +25,7 @@ export function SetupGuideView({ compact = false }: { compact?: boolean }) {
     setSyncing(true);
     setSyncMsg(null);
     try {
-      const res = await fetch('/api/supabase/sync', {
+      const res = await apiFetch('/api/supabase/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),

@@ -31,6 +31,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { apiFetch } from '../lib/api';
 import {
   fileToResizedLogoDataUrl,
   formatCount,
@@ -215,7 +216,7 @@ export function AdminDashboard({
       ...prev,
       subAdminLogs: [entry, ...(prev.subAdminLogs || [])].slice(0, 250),
     }));
-    void fetch('/api/subadmin-logs', {
+    void apiFetch('/api/subadmin-logs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(entry),
@@ -349,7 +350,7 @@ export function AdminDashboard({
       isExisting ? 'Edited Software' : 'Added Software',
       `${finalizedSw.name} (${finalizedSw.platforms.join(', ')})`
     );
-    void fetch('/api/software', {
+    void apiFetch('/api/software', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(finalizedSw),
@@ -422,7 +423,7 @@ export function AdminDashboard({
     if (changedItems.length > 0) {
       void Promise.all(
         changedItems.map((item) =>
-          fetch('/api/software', {
+          apiFetch('/api/software', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(item),
@@ -474,7 +475,7 @@ export function AdminDashboard({
       isExisting ? 'Edited Category' : 'Added Category',
       finalized.name
     );
-    void fetch('/api/categories', {
+    void apiFetch('/api/categories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(finalized),
@@ -516,7 +517,7 @@ export function AdminDashboard({
       };
     });
     logSubAdminAction('Updated Page Content', editingContent.title);
-    void fetch('/api/content', {
+    void apiFetch('/api/content', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(editingContent),
@@ -534,7 +535,7 @@ export function AdminDashboard({
     if (!isEditingSettings) return;
     onUpdateState((prev) => ({ ...prev, settings: settingsDraft }));
     logSubAdminAction('Updated Settings', settingsDraft.brandName);
-    void fetch('/api/settings', {
+    void apiFetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(settingsDraft),
@@ -873,7 +874,7 @@ export function AdminDashboard({
       userNotifications: [notif, ...(prev.userNotifications || [])],
     }));
 
-    void fetch('/api/user-alerts', {
+    void apiFetch('/api/user-alerts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(notif),
@@ -905,7 +906,7 @@ export function AdminDashboard({
       ...prev,
       users: prev.users.filter((u) => u.id !== target.id),
     }));
-    void fetch(`/api/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' }).catch(() => {});
+    void apiFetch(`/api/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' }).catch(() => {});
     logSubAdminAction('Deleted User', `${target.name} (@${target.loginId})`);
     setDeletingUserTarget(null);
   };
@@ -922,7 +923,7 @@ export function AdminDashboard({
       userNotifications: [],
     }));
 
-    void fetch('/api/admin/reset-analytics', { method: 'POST' }).catch(() => {});
+    void apiFetch('/api/admin/reset-analytics', { method: 'POST' }).catch(() => {});
     if (auth.currentUser) {
       void Promise.all(state.software.map((s) => incrementDownloadCountInFirestore(s.id, 0)));
     }
@@ -1029,7 +1030,7 @@ export function AdminDashboard({
 
     setReplyDrafts((prev) => ({ ...prev, [msgId]: '' }));
 
-    void fetch(`/api/contact/${encodeURIComponent(msgId)}/reply`, {
+    void apiFetch(`/api/contact/${encodeURIComponent(msgId)}/reply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newReply),
@@ -1507,7 +1508,7 @@ export function AdminDashboard({
                                 software: prev.software.filter((s) => s.id !== item.id),
                               }));
                               logSubAdminAction('Deleted Software', item.name);
-                              void fetch(`/api/software/${encodeURIComponent(item.id)}`, {
+                              void apiFetch(`/api/software/${encodeURIComponent(item.id)}`, {
                                 method: 'DELETE',
                               }).catch(() => {});
                               if (auth.currentUser) {
@@ -2003,7 +2004,7 @@ export function AdminDashboard({
                           categories: prev.categories.filter((c) => c.id !== cat.id),
                         }));
                         logSubAdminAction('Deleted Category', cat.name);
-                        void fetch(`/api/categories/${encodeURIComponent(cat.id)}`, {
+                        void apiFetch(`/api/categories/${encodeURIComponent(cat.id)}`, {
                           method: 'DELETE',
                         }).catch(() => {});
                         if (auth.currentUser) {
@@ -2127,7 +2128,7 @@ export function AdminDashboard({
                             content: prev.content.filter((c) => c.id !== entry.id),
                           }));
                           logSubAdminAction('Deleted Page Content', entry.title);
-                          void fetch(`/api/content/${encodeURIComponent(entry.id)}`, {
+                          void apiFetch(`/api/content/${encodeURIComponent(entry.id)}`, {
                             method: 'DELETE',
                           }).catch(() => {});
                           if (auth.currentUser) {
@@ -2711,7 +2712,7 @@ export function AdminDashboard({
                                         nextBlocked ? 'Blocked User' : 'Unblocked User',
                                         `${u.name} (@${u.loginId})`
                                       );
-                                      void fetch(`/api/users/${encodeURIComponent(u.id)}/block`, {
+                                      void apiFetch(`/api/users/${encodeURIComponent(u.id)}/block`, {
                                         method: 'PATCH',
                                         headers: { 'Content-Type': 'application/json' },
                                         body: JSON.stringify({ blocked: nextBlocked }),
@@ -2933,7 +2934,7 @@ export function AdminDashboard({
                             if (auth.currentUser) {
                               void updateNotificationStatusInFirestore(notif.id, 'resolved');
                             }
-                            void fetch(`/api/notifications/${encodeURIComponent(notif.id)}`, {
+                            void apiFetch(`/api/notifications/${encodeURIComponent(notif.id)}`, {
                               method: 'PATCH',
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ status: 'resolved' }),
@@ -2956,7 +2957,7 @@ export function AdminDashboard({
                           if (auth.currentUser) {
                             void deleteNotificationInFirestore(notif.id);
                           }
-                          void fetch(`/api/notifications/${encodeURIComponent(notif.id)}`, {
+                          void apiFetch(`/api/notifications/${encodeURIComponent(notif.id)}`, {
                             method: 'DELETE',
                           }).catch(() => {});
                         }}
@@ -3014,7 +3015,7 @@ export function AdminDashboard({
                                   m.id === msg.id ? { ...m, status: 'read' } : m
                                 ),
                               }));
-                              void fetch(`/api/contact/${encodeURIComponent(msg.id)}`, {
+                              void apiFetch(`/api/contact/${encodeURIComponent(msg.id)}`, {
                                 method: 'PATCH',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({ status: 'read' }),
@@ -3039,7 +3040,7 @@ export function AdminDashboard({
                             if (auth.currentUser) {
                               void deleteMessageInFirestore(msg.id);
                             }
-                            void fetch(`/api/contact/${encodeURIComponent(msg.id)}`, {
+                            void apiFetch(`/api/contact/${encodeURIComponent(msg.id)}`, {
                               method: 'DELETE',
                             }).catch(() => {});
                           }}
@@ -3151,7 +3152,7 @@ export function AdminDashboard({
                             ),
                           }));
                           logSubAdminAction('Approved Software Request', req.softwareName);
-                          void fetch(`/api/requests/${encodeURIComponent(req.id)}`, {
+                          void apiFetch(`/api/requests/${encodeURIComponent(req.id)}`, {
                             method: 'PATCH',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ status: 'approved' }),
@@ -3174,7 +3175,7 @@ export function AdminDashboard({
                             ),
                           }));
                           logSubAdminAction('Declined Software Request', req.softwareName);
-                          void fetch(`/api/requests/${encodeURIComponent(req.id)}`, {
+                          void apiFetch(`/api/requests/${encodeURIComponent(req.id)}`, {
                             method: 'PATCH',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ status: 'declined' }),

@@ -15,6 +15,7 @@ import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { HomePage } from './components/HomePage';
 import { SetupGuideView } from './components/SetupGuideView';
+import { apiFetch } from './lib/api';
 import {
   detectVisitorDevice,
   generateId,
@@ -128,22 +129,22 @@ export default function App() {
           contactRes,
           alertsRes,
         ] = await Promise.all([
-          fetch('/api/categories')
+          apiFetch('/api/categories')
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null),
-          fetch('/api/software')
+          apiFetch('/api/software')
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null),
-          fetch('/api/content')
+          apiFetch('/api/content')
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null),
-          fetch('/api/settings')
+          apiFetch('/api/settings')
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null),
-          fetch('/api/contact')
+          apiFetch('/api/contact')
             .then((r) => (r.ok ? (r.json() as Promise<{ messages?: ContactMessage[] }>) : null))
             .catch(() => null),
-          fetch('/api/user-alerts')
+          apiFetch('/api/user-alerts')
             .then((r) => (r.ok ? (r.json() as Promise<{ alerts?: UserNotification[] }>) : null))
             .catch(() => null),
         ]);
@@ -154,7 +155,7 @@ export default function App() {
           categoriesRes?.source === 'seed' &&
           softwareRes?.source === 'seed'
         ) {
-          void fetch('/api/supabase/sync', {
+          void apiFetch('/api/supabase/sync', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -238,7 +239,7 @@ export default function App() {
           let remoteFavs = syncedUser.favourites;
           let remoteBlocked = false;
           try {
-            const syncRes = await fetch('/api/users/sync', {
+            const syncRes = await apiFetch('/api/users/sync', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -422,20 +423,20 @@ export default function App() {
     let active = true;
     const isPrimary = Boolean(currentUser.isPrimaryAdmin || currentUser.id === 'usr-admin-default');
     Promise.all([
-      fetch('/api/notifications')
+      apiFetch('/api/notifications')
         .then((r) => (r.ok ? (r.json() as Promise<{ notifications?: AdminNotification[] }>) : null))
         .catch(() => null),
-      fetch('/api/contact')
+      apiFetch('/api/contact')
         .then((r) => (r.ok ? (r.json() as Promise<{ messages?: ContactMessage[] }>) : null))
         .catch(() => null),
-      fetch('/api/requests')
+      apiFetch('/api/requests')
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
-      fetch('/api/users')
+      apiFetch('/api/users')
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
       isPrimary
-        ? fetch('/api/subadmin-logs')
+        ? apiFetch('/api/subadmin-logs')
             .then((r) => (r.ok ? (r.json() as Promise<{ logs?: SubAdminActivityLog[] }>) : null))
             .catch(() => null)
         : Promise.resolve(null),
@@ -556,7 +557,7 @@ export default function App() {
           : u
       ),
     }));
-    void fetch(`/api/users/${encodeURIComponent(currentUser.id)}/favourites`, {
+    void apiFetch(`/api/users/${encodeURIComponent(currentUser.id)}/favourites`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ favourites: nextFavs }),
@@ -666,7 +667,7 @@ export default function App() {
     if (auth.currentUser && currentUser && auth.currentUser.uid === currentUser.id) {
       void recordUserDownloadInFirestore(currentUser.id, dlRecord);
     }
-    void fetch('/api/downloads', {
+    void apiFetch('/api/downloads', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(dlRecord),
@@ -720,7 +721,7 @@ export default function App() {
       ...prev,
       subAdminLogs: [entry, ...(prev.subAdminLogs || [])].slice(0, 300),
     }));
-    void fetch('/api/subadmin-logs', {
+    void apiFetch('/api/subadmin-logs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(entry),
@@ -786,7 +787,7 @@ export default function App() {
             ),
           }));
           if (currentUser) {
-            void fetch('/api/user-alerts/mark-read', {
+            void apiFetch('/api/user-alerts/mark-read', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ userId: currentUser.id }),
@@ -938,7 +939,7 @@ export default function App() {
                 }),
               }));
 
-              void fetch(`/api/contact/${encodeURIComponent(messageId)}/like`, {
+              void apiFetch(`/api/contact/${encodeURIComponent(messageId)}/like`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ actorId, liked: nextLiked }),
@@ -959,7 +960,7 @@ export default function App() {
                   (n) => n.feedbackId !== messageId
                 ),
               }));
-              void fetch(`/api/contact/${encodeURIComponent(messageId)}`, {
+              void apiFetch(`/api/contact/${encodeURIComponent(messageId)}`, {
                 method: 'DELETE',
               }).catch(() => {});
               if (auth.currentUser && currentUser.role === 'admin') {
@@ -982,7 +983,7 @@ export default function App() {
                 messages: [newMessage, ...prev.messages],
               }));
               void submitContactMessageToFirestore(newMessage);
-              void fetch('/api/contact', {
+              void apiFetch('/api/contact', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(newMessage),
@@ -1041,7 +1042,7 @@ export default function App() {
                   : prev.userNotifications || [],
               }));
 
-              void fetch(`/api/contact/${encodeURIComponent(parentMessageId)}/reply`, {
+              void apiFetch(`/api/contact/${encodeURIComponent(parentMessageId)}/reply`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(newReply),
@@ -1119,7 +1120,7 @@ export default function App() {
                   ...prev,
                   users: prev.users.map((u) => (u.id === currentUser.id ? { ...u, name } : u)),
                 }));
-                void fetch('/api/users/sync', {
+                void apiFetch('/api/users/sync', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
@@ -1172,7 +1173,7 @@ export default function App() {
                 if (auth.currentUser && auth.currentUser.uid === currentUser.id) {
                   void submitSoftwareRequestToFirestore(newReq);
                 }
-                void fetch('/api/requests', {
+                void apiFetch('/api/requests', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify(newReq),
@@ -1187,7 +1188,7 @@ export default function App() {
                   ...prev,
                   users: prev.users.filter((u) => u.id !== deletingId),
                 }));
-                void fetch(`/api/users/${encodeURIComponent(deletingId)}`, {
+                void apiFetch(`/api/users/${encodeURIComponent(deletingId)}`, {
                   method: 'DELETE',
                 }).catch(() => {});
                 if (auth.currentUser) {
@@ -1246,7 +1247,7 @@ export default function App() {
               notifications: [notif, ...(prev.notifications || [])],
             }));
             void submitAdminNotificationToFirestore(notif);
-            void fetch('/api/notifications', {
+            void apiFetch('/api/notifications', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(notif),

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, MessageCircle, Send, X } from 'lucide-react';
+import { apiFetch } from '../lib/api';
 import { ChatMessage, detectPlatform, runChatbotQuery } from '../lib/chatbot';
 import { detectVisitorDevice } from '../lib/crypto';
 import { getCategoryName, Language, TRANSLATIONS } from '../lib/i18n';
@@ -98,7 +99,7 @@ export function ChatbotWidget({
     setIsTyping(true);
 
     try {
-      const resp = await fetch('/api/chat', {
+      const resp = await apiFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

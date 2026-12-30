@@ -299,6 +299,36 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
+  const configuredOrigins = (process.env.FRONTEND_ORIGIN || '')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  app.use('/api', (req, res, next) => {
+    const origin = String(req.headers.origin || '').trim().replace(/\/+$/, '');
+    const isAllowedDefault =
+      !origin ||
+      origin.startsWith('http://localhost:') ||
+      origin.startsWith('http://127.0.0.1:') ||
+      /^https:\/\/[a-z0-9.-]+\.vercel\.app$/i.test(origin) ||
+      /^https:\/\/[a-z0-9.-]+\.onrender\.com$/i.test(origin) ||
+      /^https:\/\/[a-z0-9.-]+\.run\.app$/i.test(origin) ||
+      configuredOrigins.includes(origin);
+
+    if (origin && isAllowedDefault) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   // --- Health & Integration Status ---
   app.get('/api/health', (_req, res) => {
     const supabaseConfigured = isSupabaseConfigured();
