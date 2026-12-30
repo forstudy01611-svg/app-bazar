@@ -1,11 +1,11 @@
-import {
+import type {
   CategoryItem,
   ContactMessage,
   ContentEntry,
   SiteSettings,
   SoftwareItem,
   SoftwareRequest,
-} from '../types';
+} from '../types.ts';
 
 export const DEFAULT_LOGO_PATH = '/assets/aistudio/image_5a7e1a7a.png';
 export const HERO_BANNER_PATH = '/src/assets/images/hero_app_bazar_banner_1798451693116.jpg';
